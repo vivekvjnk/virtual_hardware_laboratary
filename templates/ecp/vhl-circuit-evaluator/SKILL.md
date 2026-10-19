@@ -42,7 +42,7 @@ When evaluation fails (`REJECT`), the evaluator parses compiler logs into struct
 
 | Error Category | Trigger Scenario | Agent Action |
 |---|---|---|
-| `UNRESOLVED_IMPORT` | `Cannot find module './components/...'` | Re-delegate to Librarian to procure missing component. |
+| `UNRESOLVED_IMPORT` | `Cannot find module './imports/...'` | Re-delegate to Librarian to procure missing component. |
 | `FOOTPRINT_ERROR` | `No footprint specified for component` | Update component definition with standard footprint (e.g. `soic8`). |
 | `UNROUTED_PORT` | `Port pinX on undefined is missing a trace` | Connect dangling net to corresponding netlabel or external port. |
 | `COMPONENT_PIN_MISMATCH` | `Property 'pinX' does not exist` | Re-align pin numbering with component `pinLabels`. |
@@ -58,7 +58,7 @@ When evaluation fails (`REJECT`), the evaluator parses compiler logs into struct
 ```bash
 .agents/skills/vhl-circuit-evaluator/tools/circuit_evaluator evaluate \
   bms-monitor-module.tsx \
-  --worktree ./bms-monitor-module/Workspace \
+  --worktree ./modules/bms-monitor-module \
   --json
 ```
 Output:

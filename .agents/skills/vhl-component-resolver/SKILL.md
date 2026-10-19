@@ -25,14 +25,14 @@ The `vhl-component-resolver` capability package equips agents (specifically the 
 - A circuit evaluation reports `No footprint specified for component` or `Cannot find module './imports/...'`.
 - Integrating a new integrated circuit, sensor, or power converter with JLCPCB part number (e.g. `C2040`, `LM317`).
 - Generating standard passive footprints or verifying pin labels against manufacturer datasheets.
-- Populating a module's `Workspace/imports/` directory with reusable TSX chips and submodules.
+- Populating a module's `modules/<module_name>/imports/` directory with reusable TSX chips and submodules.
 
 Do not use this skill to run DRC builds; use `vhl-circuit-evaluator` for compiler and rule checking.
 
 ## Inputs / Prerequisites
 
 - Part number (e.g., `LM317`, `INA219`, `C2040`) or footprint specification (e.g., `0805`, `SOIC-8`).
-- Target directory where the resolved component should be placed (typically `./imports` or `Workspace/imports`).
+- Target directory where the resolved component should be placed (typically `./imports` or `modules/<module_name>/imports`).
 
 ---
 

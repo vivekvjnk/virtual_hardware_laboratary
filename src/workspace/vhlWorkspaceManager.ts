@@ -36,6 +36,156 @@ export interface ArtifactSnapshotRecord {
     timestamp: string;
 }
 
+/**
+ * Filesystem-first discovery of hardware modules.
+ * Scans modules/ subdirectories, sibling worktrees (<project>_<module>),
+ * and legacy subdirectories containing .scud, .tsx, or Workspace/.
+ */
+export function discoverModulesOnDisk(worktreePath: string, projectRoot?: string): string[] {
+    const discovered = new Set<string>();
+    const searchDirs = new Set<string>();
+
+    if (worktreePath && existsSync(worktreePath)) {
+        searchDirs.add(path.resolve(worktreePath));
+    }
+    if (projectRoot && existsSync(projectRoot)) {
+        searchDirs.add(path.resolve(projectRoot));
+    }
+
+    const ignoredNames = new Set([
+        ".git", ".vhl", ".agents", ".claude", ".tscircuit", ".conversation",
+        "node_modules", "dist", "assemblies", "layout", "imports", "resources",
+        "eval_results", "__snapshots__", "lib", ".tmp", ".sync_scratch", ".zip_temp"
+    ]);
+
+    for (const baseDir of searchDirs) {
+        // 1. Scan standardized modules/ directory
+        const modulesDir = path.join(baseDir, "modules");
+        if (existsSync(modulesDir)) {
+            try {
+                const entries = readdirSync(modulesDir, { withFileTypes: true });
+                for (const entry of entries) {
+                    if (entry.isDirectory() && !ignoredNames.has(entry.name) && !entry.name.startsWith(".")) {
+                        discovered.add(entry.name);
+                    }
+                }
+            } catch {}
+        }
+
+        // 2. Scan sibling worktrees or subdirectories: e.g. <project_id>_<module_name> or bare module dirs
+        try {
+            const entries = readdirSync(baseDir, { withFileTypes: true });
+            const baseName = path.basename(baseDir);
+            const prefix = `${baseName}_`;
+
+            for (const entry of entries) {
+                if (!entry.isDirectory() || ignoredNames.has(entry.name) || entry.name.startsWith(".")) {
+                    continue;
+                }
+
+                // Sibling worktree pattern: <project_id>_<module_name>
+                if (entry.name.startsWith(prefix) && entry.name !== `${baseName}_root`) {
+                    const modName = entry.name.slice(prefix.length);
+                    if (modName && modName !== "root") {
+                        discovered.add(modName);
+                        continue;
+                    }
+                }
+
+                // Check if directory itself is a legacy module directory (e.g. has Workspace, .scud, or .tsx)
+                if (entry.name !== "modules" && !entry.name.endsWith("_root")) {
+                    const subDirPath = path.join(baseDir, entry.name);
+                    try {
+                        const subEntries = readdirSync(subDirPath);
+                        const hasScudOrTsx = subEntries.some(f => 
+                            f === `${entry.name}.scud` || 
+                            f === `${entry.name}.tsx` ||
+                            f === "Workspace"
+                        );
+                        if (hasScudOrTsx) {
+                            discovered.add(entry.name);
+                        }
+                    } catch {}
+                }
+            }
+        } catch {}
+    }
+
+    return Array.from(discovered);
+}
+
+/**
+ * Filesystem-first discovery of top-level board assemblies.
+ * Scans assemblies/ subdirectories, assembly_* folders,
+ * and falls back to loose root .scud / .tsx files for legacy projects.
+ */
+export function discoverAssembliesOnDisk(worktreePath: string, projectRoot?: string): string[] {
+    const discovered = new Set<string>();
+    const searchDirs = new Set<string>();
+
+    if (worktreePath && existsSync(worktreePath)) {
+        searchDirs.add(path.resolve(worktreePath));
+    }
+    if (projectRoot && existsSync(projectRoot)) {
+        searchDirs.add(path.resolve(projectRoot));
+    }
+
+    const ignoredNames = new Set([
+        ".git", ".vhl", ".agents", ".claude", ".tscircuit", ".conversation",
+        "node_modules", "dist", "modules", "layout", "imports", "resources",
+        "eval_results", "__snapshots__", "lib", ".tmp", ".sync_scratch", ".zip_temp"
+    ]);
+
+    for (const baseDir of searchDirs) {
+        // 1. Scan standardized assemblies/ directory
+        const assembliesDir = path.join(baseDir, "assemblies");
+        if (existsSync(assembliesDir)) {
+            try {
+                const entries = readdirSync(assembliesDir, { withFileTypes: true });
+                for (const entry of entries) {
+                    if (entry.isDirectory() && !ignoredNames.has(entry.name) && !entry.name.startsWith(".")) {
+                        discovered.add(entry.name);
+                    }
+                }
+            } catch {}
+        }
+
+        // 2. Scan assembly_* directories
+        try {
+            const entries = readdirSync(baseDir, { withFileTypes: true });
+            for (const entry of entries) {
+                if (entry.isDirectory() && entry.name.startsWith("assembly_")) {
+                    discovered.add(entry.name);
+                }
+            }
+        } catch {}
+    }
+
+    // 3. Fallback: loose .scud and .tsx files in root worktree (if no assemblies/ found)
+    if (discovered.size === 0) {
+        for (const baseDir of searchDirs) {
+            try {
+                const entries = readdirSync(baseDir, { withFileTypes: true });
+                for (const entry of entries) {
+                    if (entry.isFile()) {
+                        const name = entry.name;
+                        if (name.endsWith(".scud")) {
+                            discovered.add(name.slice(0, -5));
+                        } else if (name.endsWith(".circuit.tsx")) {
+                            const base = name.slice(0, -12);
+                            if (base && base !== "index") discovered.add(base);
+                        } else if (name.endsWith(".tsx") && !name.startsWith("index.") && !name.includes(".test.")) {
+                            discovered.add(name.slice(0, -4));
+                        }
+                    }
+                }
+            } catch {}
+        }
+    }
+
+    return Array.from(discovered);
+}
+
 export class VHLWorkspaceManager {
     public project_id: string | null = null;
     public project_root: string | null = null;
@@ -187,6 +337,95 @@ export class VHLWorkspaceManager {
     }
 
     /**
+     * Idempotently synchronizes discovered filesystem modules and assemblies
+     * with the project_modules table in .vhl/state.db.
+     */
+    async syncStateDbWithFilesystem(
+        db: Database,
+        discoveredModules: string[],
+        discoveredAssemblies: string[]
+    ): Promise<void> {
+        const tableCheck = await db.get(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='project_modules'"
+        );
+        if (!tableCheck) {
+            return;
+        }
+
+        const tableInfo = await db.all("PRAGMA table_info(project_modules)");
+        const hasRelPath = tableInfo.some(c => c.name === "rel_path");
+        const hasModuleType = tableInfo.some(c => c.name === "module_type");
+        const hasStatus = tableInfo.some(c => c.name === "status");
+        const hasCreatedAt = tableInfo.some(c => c.name === "created_at");
+
+        const existingRows = await db.all("SELECT * FROM project_modules");
+        const existingByName = new Map<string, any>(existingRows.map(r => [r.module_name, r]));
+        const now = new Date().toISOString();
+
+        // 1. Reconcile modules
+        for (const mod of discoveredModules) {
+            const existing = existingByName.get(mod);
+            if (!existing) {
+                if (hasRelPath && hasModuleType && hasCreatedAt) {
+                    await db.run(
+                        `INSERT INTO project_modules (module_name, module_type, rel_path, description, status, created_at)
+                         VALUES (?, 'MODULE', ?, ?, 'ACTIVE', ?)`,
+                        [mod, path.join("modules", mod), `Module ${mod}`, now]
+                    );
+                } else if (hasModuleType) {
+                    await db.run(
+                        `INSERT INTO project_modules (module_name, module_type) VALUES (?, 'MODULE')`,
+                        [mod]
+                    );
+                } else {
+                    await db.run(`INSERT INTO project_modules (module_name) VALUES (?)`, [mod]);
+                }
+            } else if (hasStatus && existing.status !== "ACTIVE") {
+                await db.run("UPDATE project_modules SET status = 'ACTIVE' WHERE module_name = ?", [mod]);
+            }
+        }
+
+        // 2. Reconcile assemblies
+        for (const asm of discoveredAssemblies) {
+            const existing = existingByName.get(asm);
+            if (!existing) {
+                if (hasRelPath && hasModuleType && hasCreatedAt) {
+                    await db.run(
+                        `INSERT INTO project_modules (module_name, module_type, rel_path, description, status, created_at)
+                         VALUES (?, 'ASSEMBLY', ?, ?, 'ACTIVE', ?)`,
+                        [asm, path.join("assemblies", asm), `Assembly ${asm}`, now]
+                    );
+                } else if (hasModuleType) {
+                    await db.run(
+                        `INSERT INTO project_modules (module_name, module_type) VALUES (?, 'ASSEMBLY')`,
+                        [asm]
+                    );
+                } else {
+                    await db.run(`INSERT INTO project_modules (module_name) VALUES (?)`, [asm]);
+                }
+            } else if (hasStatus && existing.status !== "ACTIVE") {
+                await db.run("UPDATE project_modules SET status = 'ACTIVE' WHERE module_name = ?", [asm]);
+            }
+        }
+
+        // 3. Mark removed modules/assemblies as DEPRECATED (only if filesystem has modules or assemblies discovered)
+        if (hasStatus && (discoveredModules.length > 0 || discoveredAssemblies.length > 0)) {
+            const discoveredAll = new Set([...discoveredModules, ...discoveredAssemblies]);
+            for (const row of existingRows) {
+                if (!discoveredAll.has(row.module_name) && row.status === "ACTIVE") {
+                    const wtName = `${this.actualProjectId}_${row.module_name}`;
+                    const hasWt = this.project_root && existsSync(path.join(this.project_root, wtName));
+                    const hasModDir = this.stable_worktree && existsSync(path.join(this.stable_worktree, "modules", row.module_name));
+                    const hasLegacyDir = this.stable_worktree && existsSync(path.join(this.stable_worktree, row.module_name));
+                    if (!hasWt && !hasModDir && !hasLegacyDir) {
+                        await db.run("UPDATE project_modules SET status = 'DEPRECATED' WHERE module_name = ?", [row.module_name]);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * Loads an existing project from the workspace.
      * Resolves project root and stable worktree, loads modules and settings from SQLite.
      */
@@ -202,22 +441,43 @@ export class VHLWorkspaceManager {
         this.actualProjectId = path.basename(projectRoot);
         this.project_id = this.actualProjectId;
 
-        this.stable_worktree = path.join(this.project_root, `${this.actualProjectId}_root`);
+        let stableWt = path.join(this.project_root, `${this.actualProjectId}_root`);
+        if (!existsSync(stableWt)) {
+            try {
+                const subdirs = readdirSync(this.project_root, { withFileTypes: true });
+                const rootDir = subdirs.find(d => d.isDirectory() && d.name.endsWith("_root"));
+                if (rootDir) {
+                    stableWt = path.join(this.project_root, rootDir.name);
+                }
+            } catch {}
+        }
+        this.stable_worktree = stableWt;
         this.worktrees = {};
         this.worktrees["root"] = this.stable_worktree;
 
-        const dbPath = path.join(this.project_root, ".vhl", "state.db");
+        let dbPath = path.join(this.project_root, ".vhl", "state.db");
+        if (!existsSync(dbPath) && existsSync(path.join(this.stable_worktree, ".vhl", "state.db"))) {
+            dbPath = path.join(this.stable_worktree, ".vhl", "state.db");
+        }
+
         this.project_modules = [];
         this.circuit_name = {};
 
+        // 1. Filesystem-first discovery
+        const discoveredMods = discoverModulesOnDisk(this.stable_worktree, this.project_root);
+        const discoveredAsms = discoverAssembliesOnDisk(this.stable_worktree, this.project_root);
+
+        // 2. Database reconciliation & module list loading
         if (existsSync(dbPath)) {
             try {
                 const db = await this.getDatabase(dbPath);
+                await this.syncStateDbWithFilesystem(db, discoveredMods, discoveredAsms);
+
                 const tableCheck = await db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='project_modules'");
                 if (tableCheck) {
                     const rows = await db.all("SELECT * FROM project_modules");
                     this.project_modules = rows
-                        .filter(r => !r.status || r.status === "ACTIVE")
+                        .filter(r => (!r.status || r.status === "ACTIVE") && r.module_type !== "ASSEMBLY")
                         .map(r => r.module_name);
                 }
 
@@ -233,9 +493,11 @@ export class VHLWorkspaceManager {
             } catch (err: any) {
                 console.warn(`[VHLWorkspaceManager] Error querying database at ${dbPath}:`, err.message);
             }
+        } else if (discoveredMods.length > 0) {
+            this.project_modules = discoveredMods;
         }
 
-        // Discover worktree paths for each module
+        // 3. Discover worktree paths for each module
         for (const mod of this.project_modules) {
             let modWorktree = path.join(this.project_root, `${this.actualProjectId}_${mod}`);
             if (!existsSync(modWorktree) && existsSync(path.join(this.project_root, mod))) {
@@ -347,13 +609,15 @@ export class VHLWorkspaceManager {
             }
         }
 
-        // Provision root worktree assembly cluster
+        // Provision root worktree assembly cluster with discovered assemblies
         if (this.stable_worktree && existsSync(this.stable_worktree)) {
             try {
+                const discoveredAsms = discoverAssembliesOnDisk(this.stable_worktree, this.project_root || undefined);
                 await scaffoldRootCluster(
                     this.stable_worktree,
                     this.actualProjectId || projectId,
-                    PROJECT_ROOT
+                    PROJECT_ROOT,
+                    discoveredAsms.length > 0 ? discoveredAsms : undefined
                 );
             } catch (err: any) {
                 console.warn("[VHLWorkspaceManager] Root cluster scaffolding note:", err.message);
@@ -374,6 +638,8 @@ export class VHLWorkspaceManager {
 
         await fs.mkdir(this.project_root, { recursive: true });
         await fs.mkdir(this.stable_worktree, { recursive: true });
+        await fs.mkdir(path.join(this.stable_worktree, "modules"), { recursive: true });
+        await fs.mkdir(path.join(this.stable_worktree, "assemblies"), { recursive: true });
         await fs.mkdir(path.join(this.stable_worktree, "imports"), { recursive: true });
         await fs.writeFile(path.join(this.stable_worktree, "imports", ".gitkeep"), "");
 
@@ -442,7 +708,8 @@ export class VHLWorkspaceManager {
     }
 
     /**
-     * Adds a new module to an active project, sets up Workspace, resources, AGENTS.md, SQLite, and worktree
+     * Adds a new module to an active project, sets up standardized modules/${moduleName}/ directory,
+     * resources, AGENTS.md, imports/, SQLite, and worktree.
      */
     async addModule(
         projectId: string,
@@ -459,26 +726,18 @@ export class VHLWorkspaceManager {
         }
 
         const stableRoot = this.stable_worktree!;
-        const moduleDir = path.join(stableRoot, moduleName);
-        const workspaceDir = path.join(moduleDir, "Workspace");
-        const resourcesDir = path.join(workspaceDir, "resources");
-        const agentsDir = path.join(workspaceDir, ".agents");
+        const modulesBase = path.join(stableRoot, "modules");
+        const moduleDir = path.join(modulesBase, moduleName);
+        const resourcesDir = path.join(moduleDir, "resources");
+        const importsDir = path.join(moduleDir, "imports");
+        const agentsDir = path.join(moduleDir, ".agents");
 
         await fs.mkdir(resourcesDir, { recursive: true });
+        await fs.mkdir(importsDir, { recursive: true });
         await fs.mkdir(agentsDir, { recursive: true });
 
-        // Symlinks
-        const importsDir = path.join(stableRoot, "imports");
-        const importsLink = path.join(workspaceDir, "imports");
-        if (existsSync(importsDir) && !existsSync(importsLink)) {
-            try {
-                const rel = path.relative(path.dirname(importsLink), importsDir);
-                await fs.symlink(rel, importsLink);
-            } catch {}
-        }
-
         const sbFile = path.join(stableRoot, "system-boundary.md");
-        const sbLink = path.join(workspaceDir, "system-boundary.md");
+        const sbLink = path.join(moduleDir, "system-boundary.md");
         if (existsSync(sbFile) && !existsSync(sbLink)) {
             try {
                 const rel = path.relative(path.dirname(sbLink), sbFile);
@@ -509,7 +768,7 @@ export class VHLWorkspaceManager {
         }
 
         // Create AGENTS.md
-        const agentsMdPath = path.join(workspaceDir, "AGENTS.md");
+        const agentsMdPath = path.join(moduleDir, "AGENTS.md");
         let agentsMdContent = `# ${moduleName} Agent Workspace\n\n${description}\n\n## Resources\n\n`;
         for (const res of resourcesManifest) {
             agentsMdContent += `- **${res.name}**: ${res.description}\n`;
@@ -528,8 +787,8 @@ export class VHLWorkspaceManager {
         if (hasRelPath) {
             const res = await db.run(
                 `INSERT INTO project_modules (module_name, module_type, rel_path, description, status, created_at)
-                 VALUES (?, 'WORKER', ?, ?, 'ACTIVE', ?)`,
-                [moduleName, moduleName, description, now]
+                 VALUES (?, 'MODULE', ?, ?, 'ACTIVE', ?)`,
+                [moduleName, path.join("modules", moduleName), description, now]
             );
             moduleId = res.lastID ?? 1;
         } else {
@@ -605,6 +864,18 @@ export class VHLWorkspaceManager {
         }
 
         return moduleWorktreePath;
+    }
+
+    /**
+     * Alias for addModule conforming to project structure migration guideline
+     */
+    async addModuleToProject(
+        projectId: string,
+        moduleName: string,
+        description: string,
+        tempDir: string
+    ): Promise<string> {
+        return this.addModule(projectId, moduleName, description, tempDir);
     }
 
     /**

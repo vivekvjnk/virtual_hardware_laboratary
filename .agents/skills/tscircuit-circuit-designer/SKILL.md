@@ -1,6 +1,6 @@
 ---
 name: tscircuit-circuit-designer
-description: Authoritative circuit design and tscircuit TSX synthesis skill for ANA. Defines strict <module_name>.tsx file naming, component imports from ./components/<Name>.tsx, boundary port contracts, BFS with Degree Centrality (BFS-DC) design methodology, and standardized electronic engineering units.
+description: Authoritative circuit design and tscircuit TSX synthesis skill for ANA. Defines strict <module_name>.tsx file naming, component imports from ./imports/<Name>.tsx, boundary port contracts, BFS with Degree Centrality (BFS-DC) design methodology, and standardized electronic engineering units.
 license: Apache-2.0
 metadata:
   author: MOSAIC-Team
@@ -35,13 +35,13 @@ The `tscircuit-circuit-designer` capability package defines the authoritative co
 
 ---
 
-## 2. Component Instantiation from `./components/`
+## 2. Component Instantiation from `./imports/`
 
-Non-trivial hardware components procured by the Librarian reside in `./components/` (or relative `./components/<ComponentName>.tsx`).
+Non-trivial hardware components procured by the Librarian reside in `./imports/` (or relative `modules/<module_name>/imports/<ComponentName>.tsx`).
 - Always import components using explicit named imports:
   ```tsx
-  import { RP2040 } from "./components/RP2040"
-  import { BQ79616 } from "./components/BQ79616"
+  import { RP2040 } from "./imports/RP2040"
+  import { BQ79616 } from "./imports/BQ79616"
   ```
 - Instantiate components using props with clear reference designators:
   ```tsx
@@ -138,6 +138,6 @@ export default () => (
 
 ANA has achieved Done when:
 1. `<module_name>.tsx` exists and exports a valid default circuit.
-2. All non-trivial parts are imported from `./components/<Name>.tsx`.
+2. All non-trivial parts are imported from `./imports/<Name>.tsx` (or `modules/<module_name>/imports/<Name>.tsx`).
 3. External boundary ports reflect the Module Boundary specification with zero unrouted pins.
 4. Evaluation via `circuit_evaluator evaluate <module_name>.tsx` returns `decision: ACCEPT` and `status: Success`.

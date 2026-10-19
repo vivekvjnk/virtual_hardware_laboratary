@@ -142,15 +142,16 @@ export async function scaffoldModuleCluster(
 
 > **Project:** ${projectId}  
 > **Module Worktree:** ${worktreePath}  
+> **Module Directory:** modules/${moduleName}  
 > **Architecture:** MOSAIC Multi-Cluster Autonomous Triad  
 
 ---
 
 ## 1. Cluster Roles & Responsibilities
 
-- **Lead Orchestrator (\`archy\`)**: Directs the synthesis lifecycle, translates visual and boundary requirements into \`${moduleName}.scud\`, and coordinates domain workers.
-- **Component Specialist (\`librarian\`)**: Ingests the SCUD component inventory, resolves footprints, and populates \`${moduleName}/Workspace/imports/\`.
-- **Circuit Implementer (\`ana\`)**: Generates \`${moduleName}.tsx\`, runs deterministic circuit evaluation, and rectifies compiler and DRC errors.
+- **Lead Orchestrator (\`archy\`)**: Directs the synthesis lifecycle, translates visual and boundary requirements into \`modules/${moduleName}/${moduleName}.scud\`, and coordinates domain workers.
+- **Component Specialist (\`librarian\`)**: Ingests the SCUD component inventory, resolves footprints, and populates \`modules/${moduleName}/imports/\`.
+- **Circuit Implementer (\`ana\`)**: Generates \`modules/${moduleName}/${moduleName}.tsx\`, runs deterministic circuit evaluation, and rectifies compiler and DRC errors.
 
 ---
 
@@ -159,8 +160,8 @@ export async function scaffoldModuleCluster(
 ### Stage 1: SCUD Synthesis & Boundary Ingestion
 - **Assigned Peer**: \`archy\`
 - **Definition of Done**:
-  1. \`${moduleName}.scud\` exists under \`${moduleName}/Workspace/\` with all 5 mandatory sections.
-  2. All external boundary ports and power domains are explicitly mapped.
+  1. \`${moduleName}.scud\` exists under \`modules/${moduleName}/\` with all 5 mandatory sections.
+  2. All external boundary ports and power domains are explicitly mapped to \`system-boundary.md\`.
   3. No dangling or unresolved uncertainties remain in Section 5 (or escalated to HIL).
   4. Literal string \`IN_PROGRESS\` is removed from the file.
 
@@ -168,23 +169,23 @@ export async function scaffoldModuleCluster(
 - **Assigned Peer**: \`librarian\`
 - **Definition of Done**:
   1. Every non-trivial IC, sensor, and connector in the SCUD is resolved to a verified footprint.
-  2. Verified TSX components exist under \`${moduleName}/Workspace/imports/\`.
+  2. Verified TSX components exist under \`modules/${moduleName}/imports/\`.
   3. Pin labels and polarities match manufacturer datasheets.
-  4. SCUD is updated with the \`Library Mapping\` table.
+  4. SCUD is updated with the \`### Library Mapping\` table.
 
 ### Stage 3: TSX Circuit Synthesis & Verification
 - **Assigned Peer**: \`ana\`
 - **Definition of Done**:
   1. \`${moduleName}.tsx\` exports a valid React component representing the synthesized circuit.
-  2. Synchronous circuit evaluation via \`circuit_evaluator evaluate ${moduleName}.tsx\` returns decision \`ACCEPT\`.
+  2. Synchronous circuit evaluation via \`circuit_evaluator evaluate modules/${moduleName}/${moduleName}.tsx\` returns decision \`ACCEPT\`.
   3. Zero compilation errors, missing footprints, or DRC violations.
-  4. Output circuit JSON is generated under \`dist/\`.
+  4. Output circuit JSON is generated under \`dist/\` or \`eval_results/\`.
 
 ### Stage 4: Promotion & Semantic Ledger Commitment
 - **Assigned Peer**: \`archy\`
 - **Definition of Done**:
   1. Semantic operation recorded in SQLite ledger using \`vhl_record_operation\`.
-  2. Worktree Git branch is committed and ready for stable trunk integration.
+  2. Worktree Git branch is committed and ready for stable trunk integration via PR to Master Archy.
 `;
 
     await fs.writeFile(
@@ -300,17 +301,38 @@ export async function scaffoldRootCluster(
         const discovered = new Set<string>();
         if (existsSync(rootWorktreePath)) {
             try {
-                const entries = await fs.readdir(rootWorktreePath, { withFileTypes: true });
-                for (const entry of entries) {
-                    if (entry.isFile()) {
-                        const name = entry.name;
-                        if (name.endsWith(".scud")) {
-                            discovered.add(name.slice(0, -5));
-                        } else if (name.endsWith(".circuit.tsx")) {
-                            const base = name.slice(0, -12);
-                            if (base && base !== "index") discovered.add(base);
-                        } else if (name.endsWith(".tsx") && !name.startsWith("index.") && !name.includes(".test.")) {
-                            discovered.add(name.slice(0, -4));
+                // a. Check assemblies/ directory
+                const assembliesDir = path.join(rootWorktreePath, "assemblies");
+                if (existsSync(assembliesDir)) {
+                    const entries = await fs.readdir(assembliesDir, { withFileTypes: true });
+                    for (const entry of entries) {
+                        if (entry.isDirectory() && !entry.name.startsWith(".")) {
+                            discovered.add(entry.name);
+                        }
+                    }
+                }
+
+                // b. Check assembly_* directories
+                const rootEntries = await fs.readdir(rootWorktreePath, { withFileTypes: true });
+                for (const entry of rootEntries) {
+                    if (entry.isDirectory() && entry.name.startsWith("assembly_")) {
+                        discovered.add(entry.name);
+                    }
+                }
+
+                // c. Fallback: loose .scud and .tsx files in root worktree
+                if (discovered.size === 0) {
+                    for (const entry of rootEntries) {
+                        if (entry.isFile()) {
+                            const name = entry.name;
+                            if (name.endsWith(".scud")) {
+                                discovered.add(name.slice(0, -5));
+                            } else if (name.endsWith(".circuit.tsx")) {
+                                const base = name.slice(0, -12);
+                                if (base && base !== "index") discovered.add(base);
+                            } else if (name.endsWith(".tsx") && !name.startsWith("index.") && !name.includes(".test.")) {
+                                discovered.add(name.slice(0, -4));
+                            }
                         }
                     }
                 }
@@ -323,9 +345,24 @@ export async function scaffoldRootCluster(
         }
     }
 
-    // 4. Generate namespaced agent cards for each assembly from templates
     const templatesDir = path.join(runtimeRoot, "templates", "agent_cards");
 
+    // 4. Provision Root Master Archy (Project Lead & PR Gatekeeper)
+    try {
+        const masterArchyCard = await renderCardTemplate(
+            path.join(templatesDir, "root_master_archy.json"),
+            { projectId }
+        );
+        await fs.writeFile(
+            path.join(wellKnownDir, "archy.json"),
+            JSON.stringify(masterArchyCard, null, 2),
+            "utf-8"
+        );
+    } catch (err: any) {
+        console.warn("[clusterScaffolding] Warning provisioning root Master Archy card:", err.message);
+    }
+
+    // 5. Generate namespaced agent cards for each assembly from templates
     for (const rawAssembly of resolvedAssemblies) {
         const cleanPrefix = rawAssembly
             .toLowerCase()
@@ -359,8 +396,50 @@ export async function scaffoldRootCluster(
         );
     }
 
-    // 5. Generate declarative workflow contract for assemblies
-    const workflowContent = `# Root Assembly Synthesis Workflow Contract
+    // 6. Generate declarative root governance workflow contract
+    const governanceWorkflowContent = `# Root Project Governance & PR Integration Protocol
+
+> **Project:** ${projectId}  
+> **Root Worktree:** ${rootWorktreePath}  
+> **Custodian:** Master Archy (Project Lead & PR Gatekeeper)  
+
+---
+
+## 1. Governance Architecture
+
+The root worktree maintains trunk stability across all modules and assemblies:
+- **Master Archy (\`archy\`)**: Custodian of canonical \`system-boundary.md\`, PR review gatekeeper, and HIL escalation coordinator.
+- **Assembly Triads (\`<asm>_archy\`, \`<asm>_ana\`, \`<asm>_layout\`)**: Scoped per top-level board under \`assemblies/<assembly_name>/\`.
+
+---
+
+## 2. Pull Request & Branch Integration Workflow
+
+When a module cluster completes Stage 4 of module synthesis:
+1. **PR Ingestion:** Master Archy is notified of the incoming module branch (\`<module_name>\` or \`<module_name>_branch\`).
+2. **System Boundary Alignment:** Master Archy verifies that \`modules/<module_name>/<module_name>.scud\` strictly adheres to \`system-boundary.md\` port contracts, net designations, and voltage rails.
+3. **Deterministic Circuit Verification:** Master Archy triggers \`circuit_evaluator\` on \`modules/<module_name>/<module_name>.tsx\` within the root context.
+4. **Trunk Integration:** If verification returns \`ACCEPT\` and no netlist conflicts exist, Master Archy merges the module branch into the stable trunk worktree and records a semantic \`MERGE_MODULE\` operation.
+
+---
+
+## 3. Conflict Resolution & Human-in-the-Loop (HIL) Escalation
+
+- **Collision Detection:** If an incoming module modifies shared pinouts, introduces colliding net names, or alters power domain assumptions contrary to \`system-boundary.md\`, automated merge is immediately halted.
+- **Escalation Protocol:**
+  1. Master Archy generates an escalation report detailing the conflicting interfaces and the offending modules.
+  2. A structured option proposal (e.g. Option A: Update system-boundary.md; Option B: Request rework from module Archy) is presented to the Human Agent.
+  3. Trunk integration resumes only upon explicit Human confirmation.
+`;
+
+    await fs.writeFile(
+        path.join(workflowsDir, "root_governance.md"),
+        governanceWorkflowContent,
+        "utf-8"
+    );
+
+    // 7. Generate declarative workflow contract for assemblies
+    const assemblyWorkflowContent = `# Root Assembly Synthesis Workflow Contract
 
 > **Project:** ${projectId}  
 > **Root Worktree:** ${rootWorktreePath}  
@@ -372,9 +451,9 @@ export async function scaffoldRootCluster(
 ## 1. Assembly Cluster Roles & Namespacing
 
 For each top-level assembly (\`<assembly>\`), the root cluster operates a flat triad:
-- **Lead Assembly Architect (\`<assembly>_archy\`)**: Ingests \`system-boundary.md\`, communicates across clusters with module Archies via A2A, and authors \`<assembly>.scud\`.
-- **Assembly Synthesizer (\`<assembly>_ana\`)**: Assembles and wires submodules into top-level TSX board code (\`<assembly>.tsx\`), invoking circuit evaluation.
-- **Physical Layout Specialist (\`<assembly>_layout\`)**: Sets PCB board dimensions, component keepouts, layer stackup, and tunes Cypress autorouter constraints.
+- **Lead Assembly Architect (\`<assembly>_archy\`)**: Ingests \`system-boundary.md\`, communicates across clusters with module Archies via A2A, and authors \`assemblies/<assembly>/<assembly>.scud\`.
+- **Assembly Synthesizer (\`<assembly>_ana\`)**: Assembles and wires submodules into top-level TSX board code (\`assemblies/<assembly>/<assembly>.tsx\`), invoking circuit evaluation.
+- **Physical Layout Specialist (\`<assembly>_layout\`)**: Sets PCB board dimensions, component keepouts, layer stackup, and tunes Cypress autorouter constraints in \`assemblies/<assembly>/layout/\`.
 
 ---
 
@@ -383,14 +462,14 @@ For each top-level assembly (\`<assembly>\`), the root cluster operates a flat t
 ### Stage 1: System Boundary Ingestion & Inter-Cluster Coordination
 - **Assigned Peer**: \`<assembly>_archy\`
 - **Definition of Done**:
-  1. Top-level \`<assembly>.scud\` reflects complete system boundary requirements and inter-module pinouts.
+  1. Top-level \`assemblies/<assembly>/<assembly>.scud\` reflects complete system boundary requirements and inter-module pinouts.
   2. Pinout agreements with peer module Archies verified via A2A peer dialing.
   3. No ambiguous or silent inferences remain in Section 5.
 
 ### Stage 2: Top-Level Assembly Wiring & Bus Routing
 - **Assigned Peer**: \`<assembly>_ana\`
 - **Definition of Done**:
-  1. \`<assembly>.tsx\` instantiates all required module components.
+  1. \`assemblies/<assembly>/<assembly>.tsx\` instantiates all required module components.
   2. Inter-module signal and power nets routed without dangling nets.
   3. Synchronous circuit evaluation returns decision \`ACCEPT\`.
 
@@ -399,7 +478,7 @@ For each top-level assembly (\`<assembly>\`), the root cluster operates a flat t
 - **Definition of Done**:
   1. Board outline and dimensions calculated with appropriate clearance.
   2. Critical isolation barriers maintained (e.g. HV vs LV).
-  3. Autorouter parameters tuned with 100% completion.
+  3. Autorouter parameters tuned with 100% completion in \`assemblies/<assembly>/layout/\`.
 
 ### Stage 4: Promotion & Assembly Verification
 - **Assigned Peer**: \`<assembly>_archy\`
@@ -410,7 +489,7 @@ For each top-level assembly (\`<assembly>\`), the root cluster operates a flat t
 
     await fs.writeFile(
         path.join(workflowsDir, "assembly_synthesis.md"),
-        workflowContent,
+        assemblyWorkflowContent,
         "utf-8"
     );
 }

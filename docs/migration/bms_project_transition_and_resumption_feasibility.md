@@ -2,7 +2,7 @@
 
 **Project:** `bms-project_e0505ca9`  
 **Document Version:** 1.0  
-**Target Subsystem:** `vhl-runtime-mosaic`  
+**Target Subsystem(target branch):** `feature/mosaic-runtime-migration`
 **Status:** Feasible & Approved  
 
 ---

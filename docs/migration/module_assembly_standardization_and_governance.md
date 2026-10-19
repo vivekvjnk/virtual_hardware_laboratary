@@ -1,7 +1,7 @@
 # Implementation Specification: Module & Assembly Standardization and Root Governance Architecture
 
 **Document Version:** 1.0  
-**Target Subsystem:** `vhl-runtime-mosaic`  
+**Target Subsystem(target branch):** `feature/mosaic-runtime-migration`
 **Status:** Ready for Implementation  
 
 ---

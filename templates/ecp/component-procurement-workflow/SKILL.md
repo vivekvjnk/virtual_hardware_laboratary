@@ -18,7 +18,7 @@ metadata:
 
 ## Overview
 
-The `component-procurement-workflow` capability package defines the authoritative rules, boundaries, and validation criteria for **Stage Gate 2: Component Procurement**. Owned by the **Librarian** agent, this workflow ingests the drafted `<module_name>.scud`, filters out built-in tscircuit primitives, procures verified component footprints using `tsci-component-resolver`, populates `components/`, and appends the standardized `### Library Mapping` table to the SCUD.
+The `component-procurement-workflow` capability package defines the authoritative rules, boundaries, and validation criteria for **Stage Gate 2: Component Procurement**. Owned by the **Librarian** agent, this workflow ingests the drafted `<module_name>.scud`, filters out built-in tscircuit primitives, procures verified component footprints using `tsci-component-resolver`, populates `modules/<module_name>/imports/`, and appends the standardized `### Library Mapping` table to the SCUD.
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -36,7 +36,7 @@ The `component-procurement-workflow` capability package defines the authoritativ
 When inspecting **Section 3: Components Inventory** of the SCUD, the Librarian MUST distinguish built-in tscircuit primitives from non-trivial parts requiring procurement.
 
 ### 🚫 DO NOT PROCURE (Built-in Primitives):
-The following components are natively supported by tscircuit and must **NEVER** be imported into `components/`:
+The following components are natively supported by tscircuit and must **NEVER** be imported into `modules/<module_name>/imports/`:
 - **Resistors** (`<resistor resistance="..." footprint="..." />`)
 - **Capacitors** (`<capacitor capacitance="..." footprint="..." />`)
 - **Inductors** (`<inductor inductance="..." footprint="..." />`)
@@ -47,7 +47,7 @@ The following components are natively supported by tscircuit and must **NEVER** 
 - **Ferrite Beads** (modeled as inductors or 0-ohm resistors)
 
 ### ✅ MUST PROCURE (Non-Trivial Hardware Components):
-Every item in the following categories MUST be resolved and placed in `components/`:
+Every item in the following categories MUST be resolved and placed in `modules/<module_name>/imports/`:
 - **Integrated Circuits (ICs)**: Microcontrollers (e.g. `RP2040`), Battery Monitor ASICs (e.g. `BQ79616`), LDOs (`LM317`, `AP2112`), Buck Converters (`TPS5430`), Gate Drivers.
 - **Sensors**: Current shunt monitors (`INA219`), Hall-effect sensors, digital temperature sensors.
 - **Connectors**: Screw terminal blocks, JST connectors, JTAG/SWD headers, USB-C receptacles.
@@ -68,9 +68,9 @@ For each non-trivial component identified in SCUD Section 3:
 
 ### Step 2: Import Component
 ```bash
-.agents/skills/tsci-component-resolver/tools/component_resolver import <C_Code> --dest-dir ./components
+.agents/skills/tsci-component-resolver/tools/component_resolver import <C_Code> --dest-dir ./imports
 ```
-- The resolver automatically verifies syntax, captures false 0 exit codes, and relocates the TSX file from `imports/` to `components/<Name>.tsx`.
+- The resolver automatically verifies syntax, captures false 0 exit codes, and places the TSX file into `./imports/<Name>.tsx` (or `modules/<module_name>/imports/<Name>.tsx`).
 
 ### Step 3: Fallback Scaffolding (If Missing from JLCPCB)
 If a part is not available on JLCPCB or the registry:
@@ -78,7 +78,7 @@ If a part is not available on JLCPCB or the registry:
 .agents/skills/tsci-component-resolver/tools/component_resolver scaffold <ComponentName> \
   --footprint <footprint> \
   --pins <Pin1,Pin2,Pin3...> \
-  --dest-dir ./components
+  --dest-dir ./imports
 ```
 
 ---
@@ -97,9 +97,9 @@ Once all non-trivial components are processed, the Librarian MUST append the `##
 
 ### Column Specification:
 - **`Component Name`**: Exact name/designator from SCUD Section 3 (e.g. `U1 (BQ79616)`).
-- **`Imported Component Name`**: The exported TSX identifier in `components/<Name>.tsx` (e.g. `BQ79616_DBT`).
+- **`Imported Component Name`**: The exported TSX identifier in `./imports/<Name>.tsx` (e.g. `BQ79616_DBT`).
 - **`Status`**: One of:
-  - `local`: Already existed in `components/`.
+  - `local`: Already existed in `modules/<module_name>/imports/` (or `./imports/`).
   - `imported`: Successfully retrieved and verified from JLCPCB via C-code.
   - `scaffolded`: Custom template generated with verified datasheet pinout.
   - `missing`: Unresolvable part (escalates to Archy / Human Agent).
@@ -121,7 +121,7 @@ Once all non-trivial components are processed, the Librarian MUST append the `##
 ## 4. Stage Gate 2 Definition of Done (DoD)
 
 The Librarian has completed Stage 2 ONLY when all the following conditions are met:
-1. Every non-trivial component in SCUD Section 3 has a corresponding `.tsx` file in `components/` (or `<module>/Workspace/imports/`).
+1. Every non-trivial component in SCUD Section 3 has a corresponding `.tsx` file in `modules/<module_name>/imports/` (or `./imports/`).
 2. Each component TSX file passes syntax verification (`component_resolver verify <path>`).
 3. Pin labels and numbers match the manufacturer datasheet.
 4. The `### Library Mapping` table is appended to `<module_name>.scud` with zero `missing` statuses.

@@ -41,7 +41,7 @@ The `vhl-workspace-ops` capability package provides Archy and cluster peers with
 ## Operational Guide for Archy
 
 ### 1. Inspecting Module Resources
-Module reference assets are located in `<module_name>/Workspace/resources/`:
+Module reference assets are located in `modules/<module_name>/resources/`:
 - `resources/system-boundary.md`: Top-level system electrical and communication boundaries.
 - `resources/boundary_alignment_document.md` (or `system-boundary.md`): Module-specific pinout contracts.
 - `resources/` (Datasheets): ASIC functional specifications and reference limits.
@@ -51,7 +51,7 @@ Module reference assets are located in `<module_name>/Workspace/resources/`:
 Before advancing gates or committing:
 ```bash
 git status --porcelain
-git diff <module_name>/Workspace/<module_name>.scud
+git diff modules/<module_name>/<module_name>.scud
 ```
 
 ### 3. Recording Semantic Operations
@@ -71,8 +71,8 @@ To verify circuit compilation during Stage 4:
 ```bash
 # Using vhl-circuit-evaluator CLI:
 .agents/skills/vhl-circuit-evaluator/tools/circuit_evaluator evaluate \
-  {{moduleName}}/Workspace/{{moduleName}}.tsx \
+  modules/{{moduleName}}/{{moduleName}}.tsx \
   --timeout 120 \
   --json
 ```
-Inspect logs under `<module_name>/Workspace/eval_results/eval.log`.
+Inspect logs under `modules/<module_name>/eval_results/eval.log` (or `dist/`).

@@ -47,6 +47,11 @@ export async function isValidVhlProject(
         // Not a multi-worktree root dir
     }
 
+    // Direct check for standardized modules/ or assemblies/ folders
+    if (existsSync(path.join(projectPath, "modules")) || existsSync(path.join(projectPath, "assemblies"))) {
+        return { valid: true };
+    }
+
     // b) Standalone/Direct VHL project (e.g. bms-project): contains '.git' AND ('index.circuit.tsx' OR 'tscircuit.config.json' OR module subdirectories with 'Workspace' / '.scud' / '.tsx')
     const gitDir = path.join(projectPath, ".git");
     if (existsSync(gitDir)) {
@@ -68,11 +73,19 @@ export async function isValidVhlProject(
                 return { valid: true };
             }
 
+            // Check for modules/ or assemblies/ directories
+            if (existsSync(path.join(projectPath, "modules")) || existsSync(path.join(projectPath, "assemblies"))) {
+                return { valid: true };
+            }
+
             // Check module subdirectories
             for (const entry of entries) {
                 if (entry.isDirectory() && entry.name !== ".git") {
                     const subDirPath = path.join(projectPath, entry.name);
                     if (existsSync(path.join(subDirPath, "Workspace"))) {
+                        return { valid: true };
+                    }
+                    if (existsSync(path.join(subDirPath, "modules")) || existsSync(path.join(subDirPath, "assemblies"))) {
                         return { valid: true };
                     }
                     try {
@@ -350,7 +363,47 @@ export class VHLWebUI {
             const { projectId, moduleName } = req.params;
             console.log(`[VHLWebUI] Fetching circuit fsMap for project: ${projectId}, module: ${moduleName}`);
             try {
-                const mainFilePath = path.join(this.workspaceDir , projectId , `${projectId}_${moduleName}`, moduleName, 'Workspace', `${moduleName}.tsx`);
+                const projectDir = path.isAbsolute(projectId) ? projectId : path.join(this.workspaceDir, projectId);
+                const wtName = `${path.basename(projectId)}_${moduleName}`;
+                const rootWtName = `${path.basename(projectId)}_root`;
+
+                const searchBases = [
+                    path.join(projectDir, wtName),
+                    path.join(projectDir, rootWtName),
+                    path.join(this.workspaceDir, projectId, wtName),
+                    path.join(this.workspaceDir, projectId, rootWtName),
+                    projectDir,
+                    path.join(this.workspaceDir, projectId)
+                ];
+
+                let mainFilePath: string | null = null;
+                for (const base of searchBases) {
+                    if (!existsSync(base)) continue;
+                    const candidates = [
+                        // 1. Standardized new layout: modules/${moduleName}/${moduleName}.tsx
+                        path.join(base, "modules", moduleName, `${moduleName}.tsx`),
+                        // 2. Legacy layout: ${moduleName}/Workspace/${moduleName}.tsx
+                        path.join(base, moduleName, "Workspace", `${moduleName}.tsx`),
+                        path.join(base, "Workspace", `${moduleName}.tsx`),
+                        // 3. Fallback: ${moduleName}/${moduleName}.tsx or root ${moduleName}.tsx
+                        path.join(base, moduleName, `${moduleName}.tsx`),
+                        path.join(base, `${moduleName}.tsx`)
+                    ];
+                    for (const cand of candidates) {
+                        if (existsSync(cand)) {
+                            mainFilePath = cand;
+                            break;
+                        }
+                    }
+                    if (mainFilePath) break;
+                }
+
+                if (!mainFilePath) {
+                    const errMsg = `Main circuit file not found for module '${moduleName}' in project '${projectId}'`;
+                    console.error(`[VHLWebUI] ${errMsg}`);
+                    return res.status(404).send({ error: errMsg });
+                }
+
                 const fsMap: Record<string, string> = {};
 
                 // Read main circuit file
@@ -371,25 +424,44 @@ export class VHLWebUI {
                     return res.status(404).send({ error: `Main circuit file not found: ${err.message}` });
                 }
 
-                // Read imports directory if it exists
-                const importsDir = path.join(this.workspaceDir, projectId ,`${projectId}_${moduleName}`, moduleName, 'Workspace', 'imports');
-                try {
-                    const files = await fs.readdir(importsDir);
-                    for (const file of files) {
-                        const filePath = path.join(importsDir, file);
-                        const stat = await fs.stat(filePath);
-                        if (stat.isFile()) {
-                            // Only include tsx/ts files
-                            if (file.endsWith('.tsx') || file.endsWith('.ts')) {
-                                const content = await fs.readFile(filePath, 'utf-8');
-                                fsMap[`./imports/${file}`] = content;
+                // Read imports directory if it exists: prioritize standardized modules/${moduleName}/imports/
+                let importsDir: string | null = null;
+                const moduleBaseDir = path.dirname(mainFilePath);
+                const candidateImports = [
+                    path.join(moduleBaseDir, "imports"),
+                    ...searchBases.map(b => path.join(b, "modules", moduleName, "imports")),
+                    ...searchBases.map(b => path.join(b, moduleName, "Workspace", "imports")),
+                    ...searchBases.map(b => path.join(b, "Workspace", "imports")),
+                    ...searchBases.map(b => path.join(b, moduleName, "imports")),
+                    ...searchBases.map(b => path.join(b, "imports"))
+                ];
+
+                for (const cand of candidateImports) {
+                    if (existsSync(cand)) {
+                        importsDir = cand;
+                        break;
+                    }
+                }
+
+                if (importsDir) {
+                    try {
+                        const files = await fs.readdir(importsDir);
+                        for (const file of files) {
+                            const filePath = path.join(importsDir, file);
+                            const stat = await fs.stat(filePath);
+                            if (stat.isFile()) {
+                                if (file.endsWith('.tsx') || file.endsWith('.ts')) {
+                                    const content = await fs.readFile(filePath, 'utf-8');
+                                    fsMap[`./imports/${file}`] = content;
+                                }
                             }
                         }
+                    } catch (err: any) {
+                        console.warn(`[VHLWebUI] Imports directory not read or doesn't exist: ${err.message}`);
                     }
-                } catch (err: any) {
-                    console.warn(`[VHLWebUI] Imports directory not read or doesn't exist: ${err.message}`);
                 }
-                console.log(`[VHLWebUI] fsMap:`,fsMap)
+
+                console.log(`[VHLWebUI] fsMap:`, fsMap);
                 res.status(200).send(fsMap);
             } catch (err: any) {
                 console.error(`[VHLWebUI] Error preparing fsMap:`, err);
@@ -745,6 +817,8 @@ export class VHLWebUI {
                     let candidatePaths: string[] = [];
                     if (wtPath) {
                         candidatePaths.push(
+                            path.join(wtPath, 'modules', module_name || '', cleanCircuitName),
+                            path.join(wtPath, 'assemblies', module_name || '', cleanCircuitName),
                             path.join(wtPath, module_name || '', 'Workspace', cleanCircuitName),
                             path.join(wtPath, 'Workspace', cleanCircuitName),
                             path.join(wtPath, module_name || '', cleanCircuitName),
@@ -754,7 +828,13 @@ export class VHLWebUI {
                     if (targetProj) {
                         const projDir = path.isAbsolute(targetProj) ? targetProj : path.join(this.workspaceDir, targetProj);
                         candidatePaths.push(
+                            path.join(projDir, `${targetProj}_${module_name}`, 'modules', module_name || '', cleanCircuitName),
+                            path.join(projDir, `${targetProj}_root`, 'modules', module_name || '', cleanCircuitName),
+                            path.join(projDir, `${targetProj}_root`, 'assemblies', module_name || '', cleanCircuitName),
+                            path.join(projDir, 'modules', module_name || '', cleanCircuitName),
+                            path.join(projDir, 'assemblies', module_name || '', cleanCircuitName),
                             path.join(projDir, `${targetProj}_${module_name}`, module_name || '', 'Workspace', cleanCircuitName),
+                            path.join(projDir, `${targetProj}_${module_name}`, cleanCircuitName),
                             path.join(projDir, module_name || '', 'Workspace', cleanCircuitName),
                             path.join(projDir, cleanCircuitName)
                         );
@@ -765,9 +845,15 @@ export class VHLWebUI {
                         evalDir = path.dirname(foundPath);
                         targetCircuitName = path.basename(foundPath);
                     } else if (wtPath && existsSync(wtPath)) {
-                        evalDir = module_name && existsSync(path.join(wtPath, module_name, 'Workspace'))
-                            ? path.join(wtPath, module_name, 'Workspace')
-                            : wtPath;
+                        if (module_name && existsSync(path.join(wtPath, 'modules', module_name))) {
+                            evalDir = path.join(wtPath, 'modules', module_name);
+                        } else if (module_name && existsSync(path.join(wtPath, 'assemblies', module_name))) {
+                            evalDir = path.join(wtPath, 'assemblies', module_name);
+                        } else if (module_name && existsSync(path.join(wtPath, module_name, 'Workspace'))) {
+                            evalDir = path.join(wtPath, module_name, 'Workspace');
+                        } else {
+                            evalDir = wtPath;
+                        }
                         targetCircuitName = cleanCircuitName;
                     } else {
                         return res.status(404).send({

@@ -33,15 +33,15 @@ When SCUD Section 3 is drafted or updated:
 ```bash
 .agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
   --peer librarian \
-  --message "Procure and verify components for module {{moduleName}}. Ingest SCUD Section 3 inventory at {{moduleName}}/Workspace/{{moduleName}}.scud. Resolve non-trivial ICs and sensors to verified footprints and write TSX declarations into components/. Append the Library Mapping section to the SCUD."
+  --message "Procure and verify components for module {{moduleName}}. Ingest SCUD Section 3 inventory at modules/{{moduleName}}/{{moduleName}}.scud. Resolve non-trivial ICs and sensors to verified footprints and write TSX declarations into modules/{{moduleName}}/imports/. Append the Library Mapping section to the SCUD."
 ```
 
 ### Delegation to ANA (Circuit TSX Synthesis)
-When components are verified in `components/`:
+When components are verified in `modules/{{moduleName}}/imports/`:
 ```bash
 .agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
   --peer ana \
-  --message "Synthesize circuit TSX for module {{moduleName}}. Read {{moduleName}}/Workspace/{{moduleName}}.scud and import parts from components/. Write declarative tscircuit code into {{moduleName}}.tsx matching SCUD netlist connectivity."
+  --message "Synthesize circuit TSX for module {{moduleName}}. Read modules/{{moduleName}}/{{moduleName}}.scud and import parts from ./imports/. Write declarative tscircuit code into modules/{{moduleName}}/{{moduleName}}.tsx matching SCUD netlist connectivity."
 ```
 
 ---
@@ -79,14 +79,14 @@ Archy tracks attempt state in memory:
 ```bash
 .agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
   --peer ana \
-  --message "Circuit evaluation failed (Attempt 1/3). Diagnostics: 'Port pin1 on U2 is missing a trace. Floating net: VCC_ISO'. Inspect {{moduleName}}.tsx and connect dangling trace to ISO_3V3 rail as defined in SCUD Section 4."
+  --message "Circuit evaluation failed (Attempt 1/3). Diagnostics: 'Port pin1 on U2 is missing a trace. Floating net: VCC_ISO'. Inspect modules/{{moduleName}}/{{moduleName}}.tsx and connect dangling trace to ISO_3V3 rail as defined in SCUD Section 4."
 ```
 
 ### Example Re-Delegation to Librarian on Component Defect:
 ```bash
 .agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
   --peer librarian \
-  --message "Circuit evaluation failed (Attempt 2/3). Diagnostics: 'No footprint specified for component: <chip name=\"U1\" />'. Update components/U1.tsx to specify footprint=\"soic8\" with verified pinLabels."
+  --message "Circuit evaluation failed (Attempt 2/3). Diagnostics: 'No footprint specified for component: <chip name=\"U1\" />'. Update modules/{{moduleName}}/imports/U1.tsx to specify footprint=\"soic8\" with verified pinLabels."
 ```
 
 ---

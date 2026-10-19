@@ -49,7 +49,7 @@ The `module-synthesis-workflow` capability package establishes the authoritative
   4. `4. Netlist Connectivity & Signal Flow`: Detailed netlist mapping internal ASIC pins to external module boundary ports.
   5. `5. Uncertainties, Assumptions & Confidence`: Explicit technical uncertainties (No Silent Inference rule).
 - **Definition of Done (DoD - Gate 1)**:
-  1. `<module_name>.scud` exists on disk under `<module_name>/<module_name>.scud` (or module root).
+  1. `<module_name>.scud` exists on disk under `modules/<module_name>/<module_name>.scud`.
   2. All 5 mandatory sections are completely populated in exact order.
   3. No unverified assumptions exist without explicit notation in Section 5.
 
@@ -57,11 +57,11 @@ The `module-synthesis-workflow` capability package establishes the authoritative
 
 ### Stage 2: Component Procurement
 - **Assigned Peer**: `librarian` (Component Procurement Specialist)
-- **Input Space**: `<module_name>.scud` (Section 3: Components Inventory)
-- **Objective**: Identify non-trivial electronic parts (ICs, sensors, connectors, power semiconductors), verify footprints and pinout polarities against datasheets, and place verified component declarations into `components/`.
+- **Input Space**: `modules/<module_name>/<module_name>.scud` (Section 3: Components Inventory)
+- **Objective**: Identify non-trivial electronic parts (ICs, sensors, connectors, power semiconductors), verify footprints and pinout polarities against datasheets, and place verified component declarations into `modules/<module_name>/imports/`.
 - **Definition of Done (DoD - Gate 2)**:
   1. All non-trivial components from SCUD Section 3 are resolved to verified JLCPCB/tscircuit package footprints (e.g. `soic8`, `sot23`, `0805`, `lqfp32`).
-  2. Component TSX files are written into `components/` (or `<module_name>/Workspace/imports/`), exporting valid React `<chip ... />` components.
+  2. Component TSX files are written into `modules/<module_name>/imports/` (or `./imports/`), exporting valid React `<chip ... />` components.
   3. Pin labels and numbers match manufacturer datasheets.
   4. SCUD is updated with an appended `Library Mapping` table.
 
@@ -69,11 +69,11 @@ The `module-synthesis-workflow` capability package establishes the authoritative
 
 ### Stage 3: Circuit TSX Synthesis
 - **Assigned Peer**: `ana` (ANAlog Circuit Designer)
-- **Input Space**: `<module_name>.scud` + verified parts in `components/`
-- **Objective**: Synthesize the declarative tscircuit hardware implementation strictly into `<module_name>.tsx`.
+- **Input Space**: `modules/<module_name>/<module_name>.scud` + verified parts in `modules/<module_name>/imports/`
+- **Objective**: Synthesize the declarative tscircuit hardware implementation strictly into `modules/<module_name>/<module_name>.tsx`.
 - **Definition of Done (DoD - Gate 3)**:
-  1. `<module_name>.tsx` exists and exports a valid default circuit component.
-  2. Submodules and components are imported cleanly from `./components/`.
+  1. `modules/<module_name>/<module_name>.tsx` exists and exports a valid default circuit component.
+  2. Submodules and components are imported cleanly from `./imports/` (or `modules/<module_name>/imports/`).
   3. Netlist connections strictly reflect SCUD Section 4 connectivity.
   4. All boundary port names correspond exactly to external interface specifications.
 

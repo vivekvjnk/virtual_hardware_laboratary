@@ -105,11 +105,13 @@ describe('Phase 1: Native Substrate Consolidation End-to-End Test Suite', () => 
             expect(data.success).toBe(true);
             expect(data.moduleId).toBe(MODULE_NAME);
 
-            // Verify module workspace folder and AGENTS.md exist
+            // Verify standardized module directory and AGENTS.md exist (without Workspace/)
             const stableRoot = path.join(tempWorkspace, PROJECT_NAME, `${PROJECT_NAME}_root`);
-            const workspaceDir = path.join(stableRoot, MODULE_NAME, 'Workspace');
-            const agentsMdPath = path.join(workspaceDir, 'AGENTS.md');
+            const moduleDir = path.join(stableRoot, 'modules', MODULE_NAME);
+            const agentsMdPath = path.join(moduleDir, 'AGENTS.md');
             expect(existsSync(agentsMdPath)).toBe(true);
+            expect(existsSync(path.join(moduleDir, 'imports'))).toBe(true);
+            expect(existsSync(path.join(stableRoot, MODULE_NAME, 'Workspace'))).toBe(false);
 
             const agentsContent = await fs.readFile(agentsMdPath, 'utf-8');
             expect(agentsContent).toContain('Power conditioning and regulation module');

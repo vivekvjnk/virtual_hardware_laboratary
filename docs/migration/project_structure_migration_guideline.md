@@ -1,7 +1,7 @@
 # Migration Guideline: Project Structure Standardization & Universal Worktree Refactor
 
 **Document Version:** 1.0  
-**Target Codebase:** `vhl-runtime-mosaic`  
+**Target Subsystem(target branch):** `feature/mosaic-runtime-migration`
 **Purpose:** Comprehensive inventory of backend project structure assumptions and step-by-step migration guide for standardizing universal worktree layouts (modules and assemblies) across runtime and agent subsystems.
 
 ---
