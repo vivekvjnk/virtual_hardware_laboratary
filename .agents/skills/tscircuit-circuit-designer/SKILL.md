@@ -1,10 +1,10 @@
 ---
 name: tscircuit-circuit-designer
-description: Authoritative circuit design and tscircuit TSX synthesis skill for ANA. Defines strict <module_name>.tsx file naming, component imports from ./imports/<Name>.tsx, boundary port contracts, BFS with Degree Centrality (BFS-DC) design methodology, and standardized electronic engineering units.
+description: Authoritative circuit design, TSX synthesis, and inner-loop verification skill for ANA. Defines modules/<module_name>/<module_name>.tsx coding patterns, BFS-DC methodology, autonomous compilation/DRC self-healing (<=3 attempts), and strict escalation protocol to Archy.
 license: Apache-2.0
 metadata:
   author: MOSAIC-Team
-  version: "1.0"
+  version: "2.0"
   category: circuit-design
   tags:
     - tscircuit
@@ -12,25 +12,32 @@ metadata:
     - ana
     - tsx
     - bfs-dc
-    - schematic
+    - self-healing
+    - inner-loop
 ---
 
-# TSCircuit Circuit Designer
+# TSCircuit Circuit Designer & Inner-Loop Verification
 
 ## Overview
 
-The `tscircuit-circuit-designer` capability package defines the authoritative coding conventions, component instantiation patterns, boundary port declarations, and structural synthesis methodologies for **ANA (ANAlog Circuit Designer)**.
+The `tscircuit-circuit-designer` capability package defines the authoritative coding conventions, component instantiation patterns, boundary port declarations, structural synthesis methodologies, and **autonomous inner-loop verification** protocol for **ANA (ANAlog Circuit Designer)**.
+
+### Operational Role & Hierarchy
+- **Worker in Cluster**: ANA operates as the specialist circuit design worker under the orchestration of **Archy (Module Lead & Circuit Architect)**.
+- **Inputs Received from Archy**: Ingests task delegation containing `modules/<module_name>/<module_name>.scud` and verified components in `modules/<module_name>/imports/` (or `./imports/`).
+- **Target Deliverable**: Authoritative circuit implementation in strictly `modules/<module_name>/<module_name>.tsx` (or top-level assembly).
+- **Reporting Boundary**: ANA reports strictly and exclusively to **Archy** via `a2a_peer_call`. ANA never escalates directly to `root_master_archy` or the Human Agent.
 
 ---
 
 ## 1. Strict File Naming Convention
 
-- The circuit implementation file MUST be named strictly after the module: `<module_name>.tsx`.
+- The circuit implementation file MUST be named strictly after the module: `modules/<module_name>/<module_name>.tsx`.
   - Examples:
-    - `bms-monitor-module.tsx`
-    - `high-voltage-power-supply.tsx`
-    - `communication-bridge.tsx`
-    - `current-sensing.tsx`
+    - `modules/bms-monitor-module/bms-monitor-module.tsx`
+    - `modules/high-voltage-power-supply/high-voltage-power-supply.tsx`
+    - `modules/communication-bridge/communication-bridge.tsx`
+    - `assemblies/main_board/main_board.tsx`
 - All module circuits and top-level assemblies must strictly be named `<module_name>.tsx` or `<assembly_name>.tsx`. Do NOT use generic names like `index.circuit.tsx`, `circuit.tsx`, or `index.tsx`.
 
 ---
@@ -134,10 +141,95 @@ export default () => (
 
 ---
 
-## 6. Definition of Done (DoD) for Circuit Designer
+## 6. Tier 1: Autonomous Inner Verification Loop
+
+Once `modules/<module_name>/<module_name>.tsx` is drafted, ANA owns the **Tier 1 inner verification loop** using `tools/circuit_evaluator`:
+
+```bash
+.agents/skills/vhl-circuit-evaluator/tools/circuit_evaluator evaluate \
+  modules/<module_name>/<module_name>.tsx \
+  --json
+```
+
+```text
+[Run circuit_evaluator]
+        │
+        ├── decision: ACCEPT ──► Return SUCCESS to Archy
+        │
+        └── decision: REJECT
+                │
+                ▼
+      [Attempt Counter <= 3?]
+         ├── NO (Exhausted) ──► Escalate to Archy via A2A
+         │
+         └── YES (Attempt 1, 2, or 3)
+                │
+                ▼
+         [Classify Diagnostic & Apply Autonomous Local Fix]
+         - SYNTAX_ERROR: Rectify JSX tags / braces
+         - UNROUTED_PORT: Wire missing traces to port.<name>
+         - COMPONENT_PIN_MISMATCH: Align pin names with component props
+         - TYPE_ERROR: Fix TypeScript types / props
+                │
+                ▼
+         [Re-evaluate (increment local attempt counter)]
+```
+
+### Inner-Loop Autonomy Rules:
+- **Do NOT contact Archy for code-level typos or syntax bugs**: ANA has full autonomy to iterate up to **3 inner attempts** locally.
+- **Diagnostic Classification**: Inspect the structured `diagnostics` array from `circuit_evaluator` output and address each error systematically.
+
+---
+
+## 7. Escalation & Consultation Protocol to Archy
+
+ANA MUST halt autonomous looping and contact Archy via `a2a_peer_call` under three specific conditions:
+
+### Condition 1: Inner Loop Exhaustion (> 3 Failed Attempts)
+When 3 consecutive local rectification attempts fail to achieve `decision: ACCEPT`:
+```bash
+.agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
+  --peer archy \
+  --message "ESCALATION: Circuit verification failed after 3 inner attempts on modules/{{moduleName}}/{{moduleName}}.tsx.
+Last Decision: REJECT
+Diagnostics Summary:
+- {{diagnosticList}}
+Attempts Made:
+- Attempt 1: {{attempt1Summary}}
+- Attempt 2: {{attempt2Summary}}
+- Attempt 3: {{attempt3Summary}}
+Awaiting architectural arbitration."
+```
+
+### Condition 2: Ambiguity or Conflicting Requirements
+When SCUD Section 4 netlist contradicts Module Boundary ports, or electrical limits in datasheets clash with reference schematics:
+```bash
+.agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
+  --peer archy \
+  --message "CONSULTATION: Ambiguity detected in modules/{{moduleName}}/{{moduleName}}.scud Section 4.
+Conflict: {{conflictDescription}}
+Impact: Unable to determine port mapping for {{portOrPin}}.
+Please advise on the intended netlist connection."
+```
+
+### Condition 3: Component Defect / Missing Part
+When `circuit_evaluator` reports `UNRESOLVED_IMPORT` or component footprint error in `modules/{{moduleName}}/imports/`:
+```bash
+.agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
+  --peer archy \
+  --message "CONSULTATION: Component defect detected for modules/{{moduleName}}/{{moduleName}}.tsx.
+Defect: Component '{{componentName}}' in imports/ is missing or invalid.
+Diagnostics: {{diagnosticError}}
+Requesting Archy to re-task Librarian for part procurement."
+```
+
+---
+
+## 8. Definition of Done (DoD) for Circuit Designer
 
 ANA has achieved Done when:
-1. `<module_name>.tsx` exists and exports a valid default circuit.
-2. All non-trivial parts are imported from `./imports/<Name>.tsx` (or `modules/<module_name>/imports/<Name>.tsx`).
+1. `modules/<module_name>/<module_name>.tsx` exists and exports a valid default circuit component.
+2. All non-trivial parts are imported cleanly from `./imports/<Name>.tsx`.
 3. External boundary ports reflect the Module Boundary specification with zero unrouted pins.
-4. Evaluation via `circuit_evaluator evaluate <module_name>.tsx` returns `decision: ACCEPT` and `status: Success`.
+4. Circuit evaluation returns `decision: ACCEPT` and `status: Success`.
+5. Archy is notified of successful completion via `a2a_peer_call`.
