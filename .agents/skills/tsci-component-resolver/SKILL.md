@@ -3,7 +3,7 @@ name: tsci-component-resolver
 description: Resilient, agent-ready component resolution, verification, and scaffolding tool wrapping tscircuit and JLCPCB. Solves false 0 exit codes, eliminates TTY blocking, enforces network timeouts, ranks by package and stock, and automatically relocates imported parts to components/.
 license: Apache-2.0
 metadata:
-  author: MOSAIC-Team
+  author: MESH-Team
   version: "1.0"
   category: component-procurement
   tags:

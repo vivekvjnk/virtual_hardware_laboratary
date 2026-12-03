@@ -3,7 +3,7 @@ name: schematic-asset-analyst
 description: General visual schematic analysis skill for VHL. Enhances contrast, converts to high-clarity grayscale, segments schematics into arbitrary overlapping grids (default 4x4 / 16 segments), magnifies localized regions by grid cell or bounding box, and provides cognitive rules for immediate visual netlist extraction into SCUD.
 license: Apache-2.0
 metadata:
-  author: MOSAIC-Team
+  author: MESH-Team
   version: "1.0"
   category: visual-schematic-analysis
   tags:

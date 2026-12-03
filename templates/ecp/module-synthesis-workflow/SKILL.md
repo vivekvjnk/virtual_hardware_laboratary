@@ -1,32 +1,39 @@
 ---
 name: module-synthesis-workflow
-description: Defines the 4 sequential Stage Gates and strict Definitions of Done (DoD) for autonomous VHL module synthesis. Governs SCUD authoring, component procurement, circuit TSX synthesis, and self-healing verification loops.
+description: Authoritative orchestrator playbook for Archy (Module Lead & Circuit Architect). Governs the 4-stage hardware synthesis lifecycle, worker delegation to Librarian and ANA via A2A, dual-tier self-healing, and hierarchical escalation to root_master_archy.
 license: Apache-2.0
 metadata:
-  author: MOSAIC-Team
-  version: "1.0"
-  category: hardware-lifecycle
+  author: MESH-Team
+  version: "2.0"
+  category: cluster-orchestration
   tags:
     - workflow
     - stage-gates
-    - scud
-    - dod
-    - lifecycle
+    - orchestrator
+    - archy
+    - delegation
+    - self-healing
+    - escalation
 ---
 
-# Module Synthesis Workflow & Stage Gate Protocol
+# Module Synthesis Workflow & Cluster Orchestration
 
 ## Overview
 
-The `module-synthesis-workflow` capability package establishes the authoritative 4-stage sequential gate pipeline for synthesizing a hardware module inside a dedicated VHL worktree. Each stage gate has an assigned cognitive owner, strict input/output boundaries, and verifiable Definitions of Done (DoD).
+The `module-synthesis-workflow` capability package is the authoritative orchestrator playbook for **Archy (Module Lead & Circuit Architect)**. Archy directs the module cluster using the **Hierarchical Orchestrator-Worker Pattern**:
+
+- **Archy (Orchestrator)**: Owns the module worktree, authors `<module_name>.scud`, delegates tasks to specialist workers via `a2a_peer_call`, governs the outer self-healing loop, and escalates unresolved conflicts to `root_master_archy`.
+- **Librarian (Worker)**: Component procurement specialist. Resolves and scaffolds parts into `components/`.
+- **ANA (Worker)**: Circuit design specialist. Authors declarative tscircuit code in `<module_name>.tsx` and manages the local inner verification loop.
+- **Root Master Archy (`root_master_archy`)**: Root project orchestrator. The sole supervisor that Archy escalates to when cluster-level resolution fails. Interfaces directly with the Human Agent.
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────┐
-│                      4 SEQUENTIAL STAGE GATES                          │
+│               4 SEQUENTIAL STAGE GATES (Cluster Lifecycle)              │
 ├────────────────────┬────────────────────┬──────────────────────────────┤
 │ Stage 1 (Archy)    │ Stage 2 (Librarian)│ Stage 3 (ANA)   │ Stage 4    │
-│ SCUD Architecture  │ Component          │ Circuit TSX     │ Evaluation │
-│ & Synthesis        │ Procurement        │ Synthesis       │ & Heal (<=3)│
+│ SCUD Architecture  │ Component          │ Circuit TSX     │ Outer-Loop │
+│ & Synthesis        │ Procurement        │ Synthesis       │ Governance │
 └────────────────────┴────────────────────┴─────────────────┴────────────┘
 ```
 
@@ -35,13 +42,13 @@ The `module-synthesis-workflow` capability package establishes the authoritative
 ## Stage Gate Specifications
 
 ### Stage 1: SCUD Architecture & Synthesis
-- **Assigned Peer**: `archy` (Module Lead & Circuit Architect)
+- **Cognitive Owner**: `archy` (Direct Execution)
 - **Input Space**:
   - `resources/` (System Boundary Document, Module Boundary Document, ASIC Datasheet, Reference Schematics)
 - **Objective**: Author the authoritative Shared Circuit Understanding Document `<module_name>.scud` using the **Hierarchy of Truth**:
   1. *Boundary is Law*: Module boundary interfaces overrule all.
   2. *Datasheet is Law*: Core ASIC electrical limits overrule reference designs.
-  3. *Reference Schematic is Baseline*: Starting point to prune or augment.
+  3. *Reference Schematic is Baseline*: Starting point to adapt, prune, or augment.
 - **Mandatory 5-Section SCUD Structure**:
   1. `1. Module Overview & System Context`: Purpose, functional blocks, external interfaces.
   2. `2. Architectural Deviations (Baseline vs Target)`: Explicitly itemize pruned evaluation artifacts and added isolation/interface blocks.
@@ -49,51 +56,150 @@ The `module-synthesis-workflow` capability package establishes the authoritative
   4. `4. Netlist Connectivity & Signal Flow`: Detailed netlist mapping internal ASIC pins to external module boundary ports.
   5. `5. Uncertainties, Assumptions & Confidence`: Explicit technical uncertainties (No Silent Inference rule).
 - **Definition of Done (DoD - Gate 1)**:
-  1. `<module_name>.scud` exists on disk under `<module_name>/<module_name>.scud` (or module root).
+  1. `<module_name>.scud` exists on disk under `<module_name>/Workspace/<module_name>.scud` (or module root).
   2. All 5 mandatory sections are completely populated in exact order.
   3. No unverified assumptions exist without explicit notation in Section 5.
 
 ---
 
-### Stage 2: Component Procurement
-- **Assigned Peer**: `librarian` (Component Procurement Specialist)
-- **Input Space**: `<module_name>.scud` (Section 3: Components Inventory)
-- **Objective**: Identify non-trivial electronic parts (ICs, sensors, connectors, power semiconductors), verify footprints and pinout polarities against datasheets, and place verified component declarations into `components/`.
-- **Definition of Done (DoD - Gate 2)**:
-  1. All non-trivial components from SCUD Section 3 are resolved to verified JLCPCB/tscircuit package footprints (e.g. `soic8`, `sot23`, `0805`, `lqfp32`).
-  2. Component TSX files are written into `components/` (or `<module_name>/Workspace/imports/`), exporting valid React `<chip ... />` components.
-  3. Pin labels and numbers match manufacturer datasheets.
-  4. SCUD is updated with an appended `Library Mapping` table.
+### Stage 2: Component Procurement Delegation
+- **Cognitive Owner**: `archy` (Delegation & Gate Verification)
+- **Assigned Worker**: `librarian`
+- **Archy Delegation Action**:
+  Once Gate 1 is achieved, Archy dispatches procurement task to `librarian` via `a2a_peer_call`:
+  ```bash
+  .agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
+    --peer librarian \
+    --message "Procure and verify components for module {{moduleName}}. Ingest SCUD Section 3 inventory at {{moduleName}}/Workspace/{{moduleName}}.scud. Resolve non-trivial ICs and sensors to verified footprints and write TSX declarations into components/. Append the Library Mapping table to the SCUD."
+  ```
+- **Definition of Done (DoD - Gate 2 Verification by Archy)**:
+  1. Librarian returns task completion via A2A callback.
+  2. Every non-trivial component from SCUD Section 3 has a verified `.tsx` file in `components/`.
+  3. `<module_name>.scud` contains the appended `### Library Mapping` table with **zero** `missing` statuses.
 
 ---
 
-### Stage 3: Circuit TSX Synthesis
-- **Assigned Peer**: `ana` (ANAlog Circuit Designer)
-- **Input Space**: `<module_name>.scud` + verified parts in `components/`
-- **Objective**: Synthesize the declarative tscircuit hardware implementation strictly into `<module_name>.tsx`.
+### Stage 3: Circuit TSX Synthesis Delegation
+- **Cognitive Owner**: `archy` (Delegation & Handoff)
+- **Assigned Worker**: `ana`
+- **Archy Delegation Action**:
+  Once Gate 2 is achieved, Archy dispatches circuit implementation to `ana` via `a2a_peer_call`:
+  ```bash
+  .agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
+    --peer ana \
+    --message "Synthesize circuit TSX for module {{moduleName}}. Read {{moduleName}}/Workspace/{{moduleName}}.scud and import parts from components/. Write declarative tscircuit code into {{moduleName}}.tsx matching SCUD netlist connectivity. Execute inner-loop verification using vhl-circuit-evaluator."
+  ```
 - **Definition of Done (DoD - Gate 3)**:
   1. `<module_name>.tsx` exists and exports a valid default circuit component.
   2. Submodules and components are imported cleanly from `./components/`.
-  3. Netlist connections strictly reflect SCUD Section 4 connectivity.
-  4. All boundary port names correspond exactly to external interface specifications.
+  3. External boundary ports reflect Module Boundary contracts.
 
 ---
 
-### Stage 4: Verification & Self-Healing Loop
-- **Assigned Peer**: `archy` (Director) coordinating with `ana` and `librarian`
-- **Objective**: Execute synchronous circuit evaluation (using `tools/circuit_evaluator` or `POST /api/circuit/evaluate`) and rectify compiler, DRC, or footprint errors.
-- **Self-Healing Loop Protocol**:
-  - Evaluation returns `ACCEPT` or `REJECT`.
-  - If `ACCEPT`: Synthesis is complete! Transition to ledger recording.
-  - If `REJECT`:
-    1. Parse compiler diagnostics and failure logs.
-    2. Classify error type:
-       - *Component Error* (missing footprint, invalid pin label): Re-delegate to `librarian`.
-       - *Circuit Error* (syntax error, missing trace, floating net, unrouted port): Re-delegate to `ana`.
-    3. Increment self-healing attempt counter (`attempt <= 3`).
-    4. Re-evaluate.
-  - **Exhaustion Escalation**: If the circuit still fails after **3 iterations**, Archy MUST halt automatic looping and escalate to the **Human Agent** with log highlights and specific decision questions.
-- **Definition of Done (DoD - Gate 4)**:
-  1. Synchronous circuit evaluation returns `decision: ACCEPT` with `eval_status: Success`.
-  2. Compiled `circuit.json` is generated.
-  3. Semantic operation `CIRCUIT_EVALUATION` is committed to Git and recorded in SQLite `.vhl/state.db` using `vhl-workspace-ops`.
+### Stage 4: Verification Governance & Dual-Tier Self-Healing Loop
+
+Verification follows a strict **Two-Tier Control Loop**:
+
+```text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│                    TIER 2: OUTER LOOP (Archy - Cluster Orchestrator)         │
+│                                                                              │
+│  Delegates to ANA ──► Awaits Outcome                                        │
+│         ▲                    │                                               │
+│         │                    ├── [SUCCESS: ACCEPT] ──► Record Ledger & Done  │
+│         │                    │                                               │
+│         │                    └── [ESCALATION: >3 fails / Ambiguity / Defect] │
+│         │                                                                    │
+│  Cluster Attempt <= 3?                                                       │
+│    ├── YES: Diagnose & Re-dispatch (Librarian or ANA)                        │
+│    └── NO:  Escalate to root_master_archy ──► (Root resolves or HIL)         │
+└─────────┼────────────────────────────────────────────────────────────────────┘
+          │
+┌─────────▼────────────────────────────────────────────────────────────────────┐
+│                    TIER 1: INNER LOOP (ANA - Circuit Designer)               │
+│                                                                              │
+│  Authors <module>.tsx ──► Runs circuit_evaluator                             │
+│         ▲                        │                                           │
+│         ├── [REJECT: Attempt<=3]─┤                                           │
+│         │   (Local code fixes)   ├── [ACCEPT] ──► Reports SUCCESS to Archy   │
+│         │                        │                                           │
+│         └────────────────────────└── [Attempt > 3] ──► Escalates to Archy    │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+#### Tier 1: Inner Loop (ANA Local Code Verification)
+- ANA autonomously runs `circuit_evaluator evaluate <module_name>.tsx`.
+- ANA corrects syntax faults, dangling nets, unrouted ports, or type mismatches locally.
+- **Bound**: ANA executes up to **3 inner attempts**. Archy is NOT contacted for trivial inner-loop syntax errors.
+- If `ACCEPT` is reached: ANA notifies Archy of success.
+- If still failing after 3 attempts, or if blocked by ambiguity: ANA escalates to Archy.
+
+#### Tier 2: Outer Loop (Archy Cluster Arbitration)
+When ANA notifies Archy:
+1. **On Success (`ACCEPT`)**:
+   - Archy verifies compiled `circuit.json` output.
+   - Archy commits semantic operation `CIRCUIT_EVALUATION` to Git and records it in `.vhl/state.db` using `vhl-workspace-ops`.
+   - Module synthesis workflow is complete.
+
+2. **On Escalation from ANA**:
+   Archy inspects ANA's error log and diagnostic classification:
+   - **Component Defect** (`FOOTPRINT_ERROR`, `UNRESOLVED_IMPORT`, missing pin):
+     Archy re-delegates to Librarian with targeted diagnostics:
+     ```bash
+     .agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
+       --peer librarian \
+       --message "Circuit evaluation failed on component import (Cluster Attempt {{iteration}}/3). Diagnostics: '{{errorDiagnostics}}'. Update component in components/ with verified footprint/pinout."
+     ```
+   - **Netlist / SCUD Ambiguity**:
+     Archy reviews Section 4 & 5 of `<module_name>.scud`, resolves ambiguity, updates the SCUD, and gives clarified instructions back to ANA.
+   - **Circuit Implementation Defect**:
+     Archy provides architectural guidance to ANA and re-delegates synthesis.
+
+3. **Cluster Attempt Tracking**:
+   - Archy tracks cluster-level iterations: `iteration: 1, 2, 3`.
+   - Maximum 3 outer attempts are permitted.
+
+---
+
+## Hierarchical Escalation to `root_master_archy`
+
+If the cluster cannot resolve the failure after **3 outer iterations**, or if Archy encounters an **unresolvable boundary contradiction** with system-level constraints:
+
+Archy **MUST HALT** all autonomous looping and escalate upward to **`root_master_archy`**.
+
+> **CRITICAL INVARIANT:** Module Archy NEVER escalates directly to the Human Agent. All escalations go strictly to `root_master_archy`.
+
+### Escalation Format via `a2a_peer_call`:
+```bash
+.agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
+  --peer root_master_archy \
+  --message "ESCALATION: Module {{moduleName}} synthesis failed after 3 cluster iterations.
+Root Cause: {{rootCauseDiagnostics}}
+Specialist History:
+- ANA attempts: 3 inner iterations failed on {{anaFailureSummary}}
+- Librarian attempts: {{librarianSummary}}
+Specific Technical Conflict: {{conflictingRequirements}}
+Actionable Options:
+- Option A: {{optionA}}
+- Option B: {{optionB}}
+Awaiting root architectural decision."
+```
+
+`root_master_archy` evaluates the escalation in the context of the overall project, decides whether to resolve it autonomously, or escalates to the Human Agent with project-wide context.
+
+---
+
+## Operating Invariants & Guardrails
+
+1. **Hierarchy of Truth**:
+   - 1. Boundary is Law -> 2. Datasheet is Law -> 3. Reference Schematic is Baseline.
+2. **Strict Chain of Command**:
+   - Workers (`librarian`, `ana`) communicate strictly with `archy`.
+   - Cluster orchestrator (`archy`) communicates with workers and escalates strictly to `root_master_archy`.
+   - `root_master_archy` is the sole interface to the Human Agent.
+3. **Hard Cap on Improvisation**:
+   - Inner loop (ANA): maximum 3 iterations.
+   - Outer loop (Archy): maximum 3 cluster iterations.
+   - Zero endless retry cycles.
+4. **Context Window Protection**:
+   - All inter-agent exchanges use `a2a_peer_call`. Logs are isolated under `.agents/tasks/` to prevent conversation bloating.

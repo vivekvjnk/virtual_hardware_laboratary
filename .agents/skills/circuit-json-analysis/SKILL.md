@@ -3,7 +3,7 @@ name: circuit-json-analysis
 description: Analyzes Circuit JSON files for structural component relationships, domain mappings (source, schematic, pcb, cad), and geometric layout DRC violations (courtyard overlaps, solder paste misalignments, pad clearances). Trigger this skill whenever analyzing a circuit.json file, inspecting PCB placement, or performing design rule checks on Circuit JSON data.
 license: Apache-2.0
 metadata:
-  author: MOSAIC-Team
+  author: MESH-Team
   version: "1.0"
   category: pcb-layout
   tags:

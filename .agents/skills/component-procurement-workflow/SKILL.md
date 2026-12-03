@@ -3,7 +3,7 @@ name: component-procurement-workflow
 description: Governs Stage 2 Component Procurement rules for VHL module clusters. Enforces the built-in component exclusion list, extracts non-trivial parts from SCUD Section 3, guides procurement via component_resolver, formats the Library Mapping table, and verifies Stage 2 Definition of Done (DoD).
 license: Apache-2.0
 metadata:
-  author: MOSAIC-Team
+  author: MESH-Team
   version: "1.0"
   category: component-procurement
   tags:

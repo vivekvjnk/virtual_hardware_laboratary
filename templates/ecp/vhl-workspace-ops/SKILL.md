@@ -3,7 +3,7 @@ name: vhl-workspace-ops
 description: Substrate operations tailored for Archy and module clusters. Inspects module resources, tracks Git worktree diffs, manages atomic ledger commits, and queries circuit evaluation results.
 license: Apache-2.0
 metadata:
-  author: MOSAIC-Team
+  author: MESH-Team
   version: "1.0"
   category: workspace-operations
   tags:

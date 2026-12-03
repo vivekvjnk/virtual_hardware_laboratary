@@ -3,7 +3,7 @@ name: circuitjson-bookshelf-converter
 description: Converts Circuit JSON PCB and schematic designs into Bookshelf physical design format (.nodes, .nets, .pl, .scl, .aux) with courtyard keep-out boundary modeling, and back-annotates Cypress placement optimization results back into Circuit JSON for <module_name>.tsx and <assembly_name>.tsx designs.
 license: Apache-2.0
 metadata:
-  author: MOSAIC-Team
+  author: MESH-Team
   version: "1.0"
   category: pcb-layout
   tags:

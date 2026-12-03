@@ -3,7 +3,7 @@ name: vhl-circuit-evaluator
 description: Standalone circuit evaluation and diagnostic taxonomy engine for tscircuit designs. Executes tsci build, classifies diagnostics (syntax, pin mismatch, unrouted ports, footprint errors), strips ANSI control sequences, and provides configurable non-terminating timeout warnings.
 license: Apache-2.0
 metadata:
-  author: MOSAIC-Team
+  author: MESH-Team
   version: "1.0"
   category: circuit-evaluation
   tags:

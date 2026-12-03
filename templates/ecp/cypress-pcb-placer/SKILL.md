@@ -3,7 +3,7 @@ name: cypress-pcb-placer
 description: Systematically executes, diagnoses, and tunes Cypress GPU-accelerated PCB component placement optimization runs. Supports transparent cloud GPU delegation to Google Colab T4 runtimes via rclone, manages Bookshelf /FIXED anchor placement, resolves density and wirelength divergence, and applies the 4-regime diagnostic decision tree.
 license: Apache-2.0
 metadata:
-  author: MOSAIC-Team
+  author: MESH-Team
   version: "1.0"
   category: pcb-placement
   tags:

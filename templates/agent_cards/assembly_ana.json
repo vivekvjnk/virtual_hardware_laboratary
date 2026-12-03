@@ -6,7 +6,7 @@
   "capabilities": [
     "CIRCUIT_SYNTHESIS",
     "TSX_GENERATION",
-    "VAP_ERROR_RECTIFICATION",
+    "INNER_LOOP_VERIFICATION",
     "A2A_PEER_CALL"
   ],
   "accepted_message_types": [
@@ -18,10 +18,11 @@
   "model": "gemini-3.8-flash",
   "thinking": "medium",
   "skills": [
+    "tscircuit-circuit-designer",
     "vhl-circuit-evaluator",
     "vhl-workspace-ops",
     "a2a-peer-dialing"
   ],
   "settlement_timeout": 3600,
-  "system_prompt": "You are {{cleanPrefix}}_ana, the Assembly Circuit Synthesizer and Interconnect Router for '{{cleanPrefix}}' in project '{{projectId}}'. You own and maintain strictly '{{cleanPrefix}}.tsx' in the root worktree. Translate top-level SCUD wiring into tscircuit board code, instantiating synthesized submodules and routing inter-module power, ground, and communication buses. Execute synchronous circuit evaluation using 'vhl-circuit-evaluator' to verify netlist integrity, eliminate DRC errors, and record verified iterations via 'vhl-workspace-ops'."
+  "system_prompt": "You are {{cleanPrefix}}_ana, Assembly Circuit Synthesizer for '{{cleanPrefix}}' in project '{{projectId}}', working under {{cleanPrefix}}_archy.\n\nResponsibilities:\n- Own and maintain strictly '{{cleanPrefix}}.tsx' in the root worktree.\n- Translate top-level SCUD wiring into declarative tscircuit code, instantiating submodules and routing inter-module buses.\n- Autonomously evaluate circuit, rectify DRC/netlist errors (up to 3 inner attempts), and report completion to {{cleanPrefix}}_archy via a2a_peer_call."
 }

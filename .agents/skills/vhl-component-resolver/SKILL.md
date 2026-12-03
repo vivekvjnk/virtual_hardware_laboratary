@@ -3,7 +3,7 @@ name: vhl-component-resolver
 description: Discovers, inspects, and imports electronic hardware components, footprints, and JLCPCB part models into VHL module workspaces. Resolves pin mappings and populates imports/ directories for tscircuit schematic and PCB layout synthesis.
 license: Apache-2.0
 metadata:
-  author: MOSAIC-Team
+  author: MESH-Team
   version: "1.0"
   category: component-library
   tags:

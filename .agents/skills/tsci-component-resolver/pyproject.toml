@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "tsci-component-resolver"
 version = "1.0.0"
 description = "Resilient, agent-ready component resolution and verification for tscircuit"
-authors = [{ name = "MOSAIC-Team" }]
+authors = [{ name = "MESH-Team" }]
 license = { text = "Apache-2.0" }
 readme = "SKILL.md"
 requires-python = ">=3.9"

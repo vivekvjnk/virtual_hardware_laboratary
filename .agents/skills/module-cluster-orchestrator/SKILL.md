@@ -1,16 +1,16 @@
 ---
 name: module-cluster-orchestrator
-description: Empowers Archy to orchestrate multi-agent hardware synthesis within a module cluster using the attached a2a-peer-dialing capability. Manages task delegation contracts to Librarian and ANA, governs 3-loop bounded self-healing, and enforces human-in-the-loop escalation.
+description: Empowers Archy to orchestrate multi-agent hardware synthesis within a module cluster using the attached a2a-peer-dialing capability. Manages task delegation contracts to Librarian and ANA, governs Tier 2 cluster self-healing (<=3 attempts), and enforces hierarchical escalation to root_master_archy.
 license: Apache-2.0
 metadata:
-  author: MOSAIC-Team
-  version: "1.0"
+  author: MESH-Team
+  version: "2.0"
   category: cluster-orchestration
   tags:
     - a2a
     - delegation
     - self-healing
-    - human-in-the-loop
+    - root-orchestrator
     - orchestration
 ---
 
@@ -18,15 +18,15 @@ metadata:
 
 ## Overview
 
-The `module-cluster-orchestrator` capability package provides Archy (Module Lead & Circuit Architect) with the operational methodology to orchestrate in-cluster specialist peers (`librarian`, `ana`) and communicate with the Human Agent. 
+The `module-cluster-orchestrator` capability package provides Archy (Module Lead & Circuit Architect) with the operational methodology to orchestrate in-cluster specialist workers (`librarian`, `ana`) and escalate unresolved issues upward to **`root_master_archy`**.
 
-*Note: Inter-agent task dispatch, status monitoring, and causal logging are executed via the separate, dedicated `a2a-peer-dialing` capability package (`.agents/skills/a2a-peer-dialing/tools/a2a_peer_call`) attached to all cluster agents.*
+*Note: This orchestration model is fully harmonized with `module-synthesis-workflow`. Inter-agent task dispatch, status monitoring, and causal logging are executed via `a2a-peer-dialing` (`.agents/skills/a2a-peer-dialing/tools/a2a_peer_call`).*
 
 ---
 
 ## 1. Task Delegation Contracts
 
-Archy delegates domain tasks to peers using clear, self-contained contract messages via `a2a_peer_call`:
+Archy delegates domain tasks to specialist workers using self-contained contract messages via `a2a_peer_call`:
 
 ### Delegation to Librarian (Component Procurement)
 When SCUD Section 3 is drafted or updated:
@@ -41,69 +41,80 @@ When components are verified in `components/`:
 ```bash
 .agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
   --peer ana \
-  --message "Synthesize circuit TSX for module {{moduleName}}. Read {{moduleName}}/Workspace/{{moduleName}}.scud and import parts from components/. Write declarative tscircuit code into {{moduleName}}.tsx matching SCUD netlist connectivity."
+  --message "Synthesize circuit TSX for module {{moduleName}}. Read {{moduleName}}/Workspace/{{moduleName}}.scud and import parts from components/. Write declarative tscircuit code into {{moduleName}}.tsx matching SCUD netlist connectivity. Run autonomous inner-loop verification using vhl-circuit-evaluator."
 ```
 
 ---
 
-## 2. Bounded Self-Healing Loop Protocol
+## 2. Dual-Tier Self-Healing Protocol
 
-When circuit evaluation fails during Stage 4, Archy manages self-healing:
+Circuit evaluation follows a two-tier control model:
 
 ```text
-[Circuit Evaluation Result]
+[ANA Inner Loop (Tier 1: <=3 attempts)]
         │
-        ├── ACCEPT ──► Record CIRCUIT_EVALUATION in SQLite & Git (Workflow Complete)
+        ├── ACCEPT ──► Reports SUCCESS to Archy ──► Archy records in SQLite & Git
         │
-        └── REJECT
+        └── ESCALATION (>3 attempts / Ambiguity / Component Defect)
                 │
                 ▼
-      [Attempt Counter <= 3?]
-         ├── NO (Exhausted) ──► Escalate to Human Agent (HIL)
-         │
-         └── YES (Attempt 1, 2, or 3)
+[Archy Outer Loop (Tier 2: <=3 cluster attempts)]
+        │
+        ├── Cluster Attempt <= 3?
+        │       ├── [Component Defect] ──► Re-delegate to Librarian with diagnostics
+        │       └── [SCUD / Netlist Defect] ──► Update SCUD & re-instruct ANA
+        │
+        └── Exhausted (>3 outer attempts)
                 │
-                ├── [Error in Footprint / Pinout / Import]
-                │       └──► Delegate to Librarian with error diagnostics
-                │
-                └── [Error in Trace / Floating Net / Syntax / Component Wiring]
-                        └──► Delegate to ANA with compiler log snippet
+                ▼
+[Hierarchical Escalation to root_master_archy]
+        (Root orchestrator resolves or escalates to Human Agent)
 ```
 
-### Self-Healing State Tracking
-Archy tracks attempt state in memory:
-- `iteration`: 1, 2, 3 (maximum 3 attempts)
-- `error_category`: `COMPONENT_DEFECT` vs `CIRCUIT_NETLIST_DEFECT`
+### Outer-Loop State Tracking
+Archy tracks cluster attempts in memory:
+- `cluster_iteration`: 1, 2, 3 (maximum 3 cluster attempts).
+- `error_category`: `COMPONENT_DEFECT` vs `CIRCUIT_NETLIST_DEFECT` vs `SPEC_AMBIGUITY`.
 
-### Example Re-Delegation to ANA on Circuit Defect:
-```bash
-.agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
-  --peer ana \
-  --message "Circuit evaluation failed (Attempt 1/3). Diagnostics: 'Port pin1 on U2 is missing a trace. Floating net: VCC_ISO'. Inspect {{moduleName}}.tsx and connect dangling trace to ISO_3V3 rail as defined in SCUD Section 4."
-```
-
-### Example Re-Delegation to Librarian on Component Defect:
-```bash
-.agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
-  --peer librarian \
-  --message "Circuit evaluation failed (Attempt 2/3). Diagnostics: 'No footprint specified for component: <chip name=\"U1\" />'. Update components/U1.tsx to specify footprint=\"soic8\" with verified pinLabels."
-```
+### Re-Delegation Examples:
+- **To ANA on Circuit/Netlist Guidance**:
+  ```bash
+  .agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
+    --peer ana \
+    --message "Circuit evaluation failed (Cluster Attempt 1/3). Diagnostics: 'Port pin1 on U2 is missing a trace'. Connect dangling trace to ISO_3V3 rail as defined in updated SCUD Section 4."
+  ```
+- **To Librarian on Component Defect**:
+  ```bash
+  .agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
+    --peer librarian \
+    --message "Circuit evaluation failed (Cluster Attempt 2/3). Diagnostics: 'No footprint specified for component: <chip name=\"U1\" />'. Update components/U1.tsx with verified footprint=\"soic8\"."
+  ```
 
 ---
 
-## 3. Human-in-the-Loop (HIL) Escalation Protocol
+## 3. Hierarchical Escalation to `root_master_archy`
 
-Archy MUST escalate to the Human Agent under two strict conditions:
+Archy MUST escalate upward to **`root_master_archy`** under two strict conditions:
 
 1. **Unresolvable Boundary Contradiction**:
-   - When the Module Boundary Document and ASIC Datasheet have fundamentally conflicting physical requirements that cannot be reconciled using the Hierarchy of Truth.
-2. **Self-Healing Exhaustion (3 Failed Loops)**:
-   - When 3 consecutive rectification attempts by Librarian and ANA fail to achieve `ACCEPT` on circuit evaluation.
+   - When Module Boundary specifications conflict with sibling modules or system-level constraints.
+2. **Cluster Self-Healing Exhaustion (3 Failed Outer Loops)**:
+   - When 3 consecutive cluster rectification loops fail to achieve `ACCEPT`.
+
+> **CRITICAL INVARIANT:** Archy never escalates directly to the Human Agent. Archy reports to `root_master_archy`, who maintains system-level context and serves as the sole escalation point to the Human Agent.
 
 ### Escalation Format
-When escalating:
-1. Ensure current findings and assumptions are reflected in Section 5 of `<module_name>.scud`.
-2. Format a concise technical brief to the human peer:
-   - **Root Cause**: Specific error lines from circuit evaluation logs or conflicting specs.
-   - **Failed Rectification History**: Summary of what Librarian and ANA attempted across the 3 iterations.
-   - **Specific Decision Required**: Present clear, actionable engineering choices (e.g., Option A: override pin mapping; Option B: replace component with alternate part).
+```bash
+.agents/skills/a2a-peer-dialing/tools/a2a_peer_call send \
+  --peer root_master_archy \
+  --message "ESCALATION: Module {{moduleName}} synthesis failed after 3 cluster iterations.
+Root Cause: {{rootCauseDiagnostics}}
+Specialist History:
+- ANA: 3 inner attempts failed on {{anaDetails}}
+- Librarian: {{librarianDetails}}
+Specific Technical Conflict: {{conflictingRequirements}}
+Actionable Options:
+- Option A: {{optionA}}
+- Option B: {{optionB}}
+Awaiting root architectural decision."
+```

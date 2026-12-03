@@ -109,7 +109,7 @@ async function main() {
             VHLWorkspaceManager = mod.VHLWorkspaceManager || mod.WorkspaceManager;
         } catch (e) {
             console.error(`Error: Could not locate WorkspaceManager compiled artifact at ${distManagerPath}`);
-            console.error("Run 'pnpm run build' in vhl-runtime-mosaic first.");
+            console.error("Run 'npm run build' in the VHL runtime directory first.");
             process.exit(2);
         }
     }
