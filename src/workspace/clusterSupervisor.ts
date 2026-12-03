@@ -415,9 +415,9 @@ export class ClusterSupervisor {
     instance.status = "starting";
     instance.error = undefined;
 
-    const ecpRepoUrl = process.env.MESH_ECP_REPO_URL || "git@github.com:vivekvjnk/ECP_VHL.git";
-    const ecpRef = process.env.MESH_ECP_REF || "main";
-    const ecpProvider = process.env.MESH_ECP_PROVIDER || "git";
+    const ecpRepoUrl = process.env.MESH_ECP_REPO_URL || process.env.MOSAIC_ECP_REPO_URL || "git@github.com:vivekvjnk/ECP_VHL.git";
+    const ecpRef = process.env.MESH_ECP_REF || process.env.MOSAIC_ECP_REF || "main";
+    const ecpProvider = process.env.MESH_ECP_PROVIDER || process.env.MOSAIC_ECP_PROVIDER || "git";
 
     const meshBin = this.findMeshBinary();
     const args = [

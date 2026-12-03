@@ -8,10 +8,10 @@ export VHL_WORKSPACE_DIR="${VHL_WORKSPACE_DIR:-${REPO_ROOT}/workspace}"
 # Add local node_modules/.bin to PATH
 export PATH="${SCRIPT_DIR}/node_modules/.bin:$PATH"
 
-# Default ECP repository configuration for MOSAIC
-export MOSAIC_ECP_REPO_URL="${MOSAIC_ECP_REPO_URL:-git@github.com:vivekvjnk/ECP_VHL.git}"
-export MOSAIC_ECP_REF="${MOSAIC_ECP_REF:-main}"
-export MOSAIC_ECP_PROVIDER="${MOSAIC_ECP_PROVIDER:-git}"
+# Default ECP repository configuration for MESH
+export MESH_ECP_REPO_URL="${MESH_ECP_REPO_URL:-git@github.com:vivekvjnk/ECP_VHL.git}"
+export MESH_ECP_REF="${MESH_ECP_REF:-main}"
+export MESH_ECP_PROVIDER="${MESH_ECP_PROVIDER:-git}"
 
 # Default Cypress Colab GPU delegation remote via rclone
 export CYPRESS_RCLONE_REMOTE="${CYPRESS_RCLONE_REMOTE:-cypress_runtime:cypress_colab_runtime}"

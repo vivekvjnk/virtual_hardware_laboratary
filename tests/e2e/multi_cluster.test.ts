@@ -140,22 +140,16 @@ import sys
 import os
 from pathlib import Path
 for dev_path in [
-    os.path.expanduser("~/Agentics/MOSAIC"),
     os.path.expanduser("~/Agentics/MESH_Dev"),
     os.path.expanduser("~/Agentics/MESH_Installed"),
     "/Users/vivek/Agentics/MESH_Dev",
     "/Users/vivek/Agentics/MESH_Installed",
-    "/home/vivekv/Agentics/MOSAIC"
+    "/home/vivekv/Agentics/MESH_Dev",
+    "/home/vivekv/Agentics/MESH_Installed"
 ]:
     if os.path.isdir(dev_path) and dev_path not in sys.path:
         sys.path.insert(0, dev_path)
-try:
-    from mesh.core.card_validator import load_and_validate_agent_card_file
-except ImportError:
-    try:
-        from mosaic.core.card_validator import load_and_validate_agent_card_file
-    except ImportError:
-        from mesh.core.card_validator import load_and_validate_agent_card_file
+from mesh.core.card_validator import load_and_validate_agent_card_file
 
 paths = sys.argv[1:]
 for p in paths:
