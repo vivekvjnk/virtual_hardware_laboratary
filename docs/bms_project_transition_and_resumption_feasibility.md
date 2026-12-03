@@ -47,7 +47,7 @@ An audit of `/Users/vivek/Virtual_Labs/bms-project_e0505ca9/` reveals:
 | **1. Git Lineage & Commit Blame** | **High** | Risk of losing file history if files are deleted and recreated. | Executing native `git mv` operations preserves full Git history and blame annotations. |
 | **2. SQLite Database Integrity** | **High** | Risk of breaking snapshot foreign keys if module names change. | Module identifiers (`bms-monitor-module`, etc.) remain identical. Foreign keys link to module IDs/names, requiring zero schema modification. |
 | **3. Universal Worktree Invariant** | **High** | Risk of merge collisions across worktrees. | Module worktrees already contain synced copies of master files. Moving to standardized `modules/` and `assemblies/` directories eliminates path drift. |
-| **4. Substrate Backwards Compatibility** | **High** | Risk of runtime crashing if encountering legacy paths during transition. | The runtime substrate incorporates multi-tier fallback resolution in `vhlWebUI.ts` and `vhlWorkspaceManager.ts`. |
+| **4. Substrate Backwards Compatibility** | **High** | Risk of runtime crashing if encountering legacy paths during transition. | The runtime substrate incorporates multi-tier fallback resolution in `vhlWebUI.ts` and `workspaceManager.ts`. |
 | **5. Agent Resumption & MESH Boot** | **High** | Risk of agent confusion or configuration conflicts. | Cluster scaffolding dynamically provisions updated agent cards (`.agents/well_known/`) and starts MESH instances across sequential ports (8000–8007). |
 
 ---

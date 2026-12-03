@@ -94,21 +94,21 @@ async function main() {
         process.exit(1);
     }
 
-    // Locate compiled VHLWorkspaceManager in dist
+    // Locate compiled WorkspaceManager in dist
     const runtimeRoot = resolve(__dirname, "../../../..");
-    const distManagerPath = resolve(runtimeRoot, "dist/workspace/vhlWorkspaceManager.js");
+    const distManagerPath = resolve(runtimeRoot, "dist/workspace/workspaceManager.js");
 
     let VHLWorkspaceManager;
     if (existsSync(distManagerPath)) {
         const mod = await import(distManagerPath);
-        VHLWorkspaceManager = mod.VHLWorkspaceManager;
+        VHLWorkspaceManager = mod.VHLWorkspaceManager || mod.WorkspaceManager;
     } else {
         // Fallback: try dynamic tsx loader or require
         try {
-            const mod = await import(resolve(runtimeRoot, "src/workspace/vhlWorkspaceManager.ts"));
-            VHLWorkspaceManager = mod.VHLWorkspaceManager;
+            const mod = await import(resolve(runtimeRoot, "src/workspace/workspaceManager.ts"));
+            VHLWorkspaceManager = mod.VHLWorkspaceManager || mod.WorkspaceManager;
         } catch (e) {
-            console.error(`Error: Could not locate VHLWorkspaceManager compiled artifact at ${distManagerPath}`);
+            console.error(`Error: Could not locate WorkspaceManager compiled artifact at ${distManagerPath}`);
             console.error("Run 'pnpm run build' in vhl-runtime-mosaic first.");
             process.exit(2);
         }

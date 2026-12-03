@@ -1,38 +1,56 @@
-# VHL Runtime Workspace Module
+# VHL Workspace Module Knowledge Base
 
-The Workspace module (`src/workspace/`) is the high-level application layer of the VHL Runtime. It integrates project state management, cluster supervision, and the WebUI API server.
+The Workspace module (`src/workspace/`) is the central orchestrator of the VHL Native Substrate. It coordinates project lifecycle, Git worktree isolation, SQLite audit ledgers, MESH multi-cluster agent processes, and the Express REST/RPC API consumed by `vhl-webui`.
 
 ## Core Components
 
-### 1. `VHLRuntime` ([`vhlRuntime.ts`](vhlRuntime.ts))
-The central controller of the runtime environment.
-- **WebSocket Connectivity**: Maintains a persistent connection to the Agent Relay for real-time synchronization.
-- **Project State Management**: Tracks the lifecycle of a project (uninitialized -> initializing -> initialized) and broadcasts `ProjectState` updates to all clients.
-- **Lifecycle Management**: Uses `VHLWorkspaceManager` to initialize and manage project directories and Git worktrees.
+### 1. `WorkspaceManager` ([`workspaceManager.ts`](workspaceManager.ts))
+Authoritative controller of project filesystem structures and Git worktrees:
+- **Worktree Lifecycle**: Establishes `<project>_root` on trunk and independent `<project>_<module>` worktrees on dedicated feature branches.
+- **Authoritative SQLite Ledger**: Manages `<project>/.vhl/state.db`, initializing schemas for `project_modules`, `artifact_snapshots`, `semantic_operations`, and `project_settings`.
+- **Module Provisioning**: Creates standardized module directories (`modules/<name>/`) and provisions agent clusters.
+- **Compatibility**: Exported as both `WorkspaceManager` and `VHLWorkspaceManager` from `workspaceManager.ts`.
 
 ### 2. `VHLWebUI` ([`vhlWebUI.ts`](vhlWebUI.ts))
-The backend service tailored for the `vhl-webui` frontend.
-- **API Server**: Express-based server (port `3022`) handling dashboard queries, module management, and conversation history.
-- **Dev Server Management**: Spawns and monitors `tsci dev` processes (port `3021`) for live circuit rendering.
-- **Gateway Proxy**: A unified entry point (port `3020`) that proxies both HTTP traffic to the dev server and WebSocket traffic to the Agent Relay.
-- **File System RPC**: Provides secure read/write/list operations for the WebUI's integrated code editor.
-- **Snapshot Support**: Triggers `tsci snapshot` for circuit verification.
+Express-based REST and RPC service running on port `3022`:
+- **API Server**: Handles dashboard aggregation, project creation/loading, module queries, and agent messaging.
+- **Circuit Visualization**: Serves `@tscircuit/runframe` `fsMap` via `GET /api/projects/:projectId/modules/:moduleName/circuit` and parsed evaluation JSON via `/circuit-json`.
+- **Live Dev Server**: Spawns and manages `tsci dev` instances on port `3021`.
+- **File System RPC**: Exposes local filesystem operations (`readFile`, `writeFile`, `listFiles`) for the WebUI editor.
+- **Project Validation**: Implements `isValidVhlProject()` enforcing VHL project ground rules.
 
-### 3. Project Context ([`projectContext.ts`](projectContext.ts))
-Provides a globally accessible, shared `ProjectState` object, ensuring consistency across `VHLRuntime` and `VHLWebUI`.
+### 3. `ClusterSupervisor` ([`clusterSupervisor.ts`](clusterSupervisor.ts))
+In-process supervisor daemon managing the operational lifecycle of autonomous MESH agent cluster hosts:
+- **Port Management**: Deterministically assigns port 8000 to root assembly and ports 8001..8050 to module clusters with dynamic collision probing.
+- **Roster Generation**: Dispatches `cluster_roster.json` into each worktree's `.agents/` directory for peer discovery.
+- **Lifecycle Transitions**: Coordinates state transitions (`stopped` -> `starting` -> `running` / `error` -> `stopped`) with health checks, SIGTERM/SIGKILL escalation, and crash recovery.
+- **Interfaces**: Fully typed via dedicated `clusterInterfaces.ts`.
 
-## Key Workflows
+### 4. Cluster Scaffolding ([`clusterScaffolding.ts`](clusterScaffolding.ts))
+Scaffolds agent nodes and workflow contracts with strict separation of data and code:
+- **Data-Driven Configuration**: ECP definitions and canonical skills are loaded from `templates/cluster_ecps.json`.
+- **External Workflow Templates**: Synthesis workflow contracts are rendered from `templates/workflows/module_synthesis.md` and `assembly_synthesis.md`.
+- **Declarative Agent Cards**: Rendered from `templates/agent_cards/` into `.agents/well_known/`.
+- **Utilities**: Modular helper functions in `scaffoldingUtils.ts`.
 
-### Project Initialization
-1. `CREATE_PROJECT` / `LOAD_PROJECT` received via WebSocket or REST API.
-2. `VHLRuntime` updates state to `initializing`.
-3. `WorkspaceManager` sets up the project directory structure.
-4. `VHLWebUI` is notified to start the `tsci dev` server for visualization.
-5. State updated to `initialized` and broadcasted.
+### 5. Project Context ([`projectContext.ts`](projectContext.ts))
+Provides global, shared `ProjectState`:
+- Tracks `project_id`, `project_name`, `project_root`, `worktrees`, `artifacts`, and `synthesis_status: { is_synthesizable, is_synthesis_completed }`.
 
-### Circuit Evaluation
-Circuit evaluation is no longer handled via a dedicated hardcoded runtime process. Instead, MESH multi-agent clusters orchestrate evaluation directly in their worktrees using ECP skills (`vhl-circuit-evaluator`) and declarative synthesis workflows (`module-synthesis-workflow`).
+---
 
-## Progressive Disclosure Links
-- [WebSocket Relay Server Infrastructure](../server/AGENTS.md)
-- [Workspace Utilities & Management](../utils/workspaceManager.ts)
+## Architectural Workflows
+
+### 1. Project Initialization & Loading
+1. `POST /api/create-project` or `POST /api/load-project` is received by `VHLWebUI`.
+2. `isValidVhlProject` verifies directory structure against VHL ground rules.
+3. `WorkspaceManager.loadProject()` discovers modules and initializes Git worktrees.
+4. `ClusterSupervisor.generateClusterRoster()` registers clusters and writes `cluster_roster.json` to all worktrees.
+5. `ClusterSupervisor.startAllClusters()` boots MESH host instances on allocated ports.
+6. `projectContext` is updated with active worktree mappings and `synthesis_status`.
+
+### 2. Autonomous Module Synthesis & Evaluation
+1. Module orchestrator (`archy`) authors `modules/<module>/<module>.scud`.
+2. Librarian resolves component footprints into `modules/<module>/imports/`.
+3. Ana synthesizes `modules/<module>/<module>.tsx` and verifies it using `vhl-circuit-evaluator`.
+4. Worktree commits are recorded in SQLite ledger using `vhl_record_operation`.

@@ -1,36 +1,36 @@
 import path from "path";
 import { WORKSPACE_DIR, LOCAL_LIBRARY_DIR } from "../config/paths.js";
 
-export interface ProjectState {
-    project_id: string | null;
-    project_name: string | null;
-    circuit_name: string | null;
-    workspace_root: string | null;
-    project_root: string | null;
-    project_root_dir: string | null; // Keep for backward compatibility or refactor
-    workspace_dir: string | null;    // Keep for backward compatibility or refactor
-    worktrees: Record<string, string>;
-    artifacts: any[];
-    backend_status: "initialized" | "uninitialized" | "initializing" | "error";
-    runtime_status: "initialized" | "uninitialized" | "initializing" | "error";
+export interface SynthesisStatus {
     is_synthesizable: boolean;
     is_synthesis_completed: boolean;
 }
 
-export const projectContext:ProjectState = {
+export interface ProjectState {
+    project_id: string | null;
+    project_name: string | null;
+    workspace_root: string | null;
+    project_root: string | null;
+    project_root_dir: string | null;
+    workspace_dir: string | null;
+    worktrees: Record<string, string>;
+    artifacts: any[];
+    synthesis_status: SynthesisStatus;
+}
+
+export const projectContext: ProjectState = {
     project_id: null,
     project_name: null,
-    circuit_name: null,
     workspace_root: null,
     project_root: null,
     project_root_dir: null,
     workspace_dir: process.env.VHL_WORKSPACE_DIR || WORKSPACE_DIR,
     worktrees: {},
     artifacts: [],
-    backend_status: "uninitialized",
-    runtime_status: "uninitialized",
-    is_synthesizable: false,
-    is_synthesis_completed: false
+    synthesis_status: {
+        is_synthesizable: false,
+        is_synthesis_completed: false
+    }
 };
 
 export function setProjectState(state: ProjectState) {
@@ -49,7 +49,8 @@ export function setProjectDir(dir: string | null) {
 export function getProjectRootDir(): string | null {
     return getProjectState().project_root_dir;
 }
-export function getProjectDir(module: string){
+
+export function getProjectDir(module: string) {
     const workspaceRootDir = getProjectState().workspace_dir;
     if (!workspaceRootDir || !getProjectState().project_id) {
         throw new Error("Project root directory or project id is not set.");
@@ -57,6 +58,7 @@ export function getProjectDir(module: string){
 
     return path.join(workspaceRootDir, getProjectState().project_id!, `${getProjectState().project_id}_${module}`);
 }
+
 export function resolveLibDir(): string {
     const projectDir = getProjectRootDir();
     if (projectDir) {

@@ -1,0 +1,26 @@
+{
+  "moduleEcps": [
+    "module-synthesis-workflow",
+    "module-cluster-orchestrator",
+    "schematic-asset-analyst",
+    "component-procurement-workflow",
+    "tsci-component-resolver",
+    "tscircuit-circuit-designer",
+    "vhl-circuit-evaluator",
+    "vhl-workspace-ops"
+  ],
+  "placementEcps": [
+    "circuit-json-analysis",
+    "circuitjson-bookshelf-converter",
+    "cypress-pcb-placer",
+    "vhl-circuit-evaluator",
+    "vhl-workspace-ops",
+    "a2a-peer-dialing"
+  ],
+  "canonicalSkills": [
+    "a2a-peer-dialing",
+    "vhl-circuit-evaluator",
+    "vhl-component-resolver",
+    "vhl-workspace-ops"
+  ]
+}

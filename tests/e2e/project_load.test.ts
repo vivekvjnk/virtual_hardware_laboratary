@@ -299,7 +299,7 @@ describe('End-to-End User Project Load and Structural Validation', () => {
             expect(data.modules).toEqual(['power_stage', 'mcu_control']);
         });
 
-        it('retrieves modules from <projectId>_root/.vhl/state.db via POST /api/get-modules', async () => {
+        it('returns empty module list when authoritative .vhl/state.db is absent from project root', async () => {
             const res = await fetch(`${baseUrl}/api/get-modules`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -308,19 +308,7 @@ describe('End-to-End User Project Load and Structural Validation', () => {
 
             expect(res.status).toBe(200);
             const data = await res.json();
-            expect(data.modules).toEqual(['sub_sensor']);
-        });
-
-        it('retrieves modules from any *_root/.vhl/state.db via POST /api/get-modules', async () => {
-            const res = await fetch(`${baseUrl}/api/get-modules`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ project_id: CUSTOM_ROOT_PROJECT_ID })
-            });
-
-            expect(res.status).toBe(200);
-            const data = await res.json();
-            expect(data.modules).toEqual(['telemetry_module']);
+            expect(data.modules).toEqual([]);
         });
 
         it('returns empty module list for non-existent project', async () => {
@@ -342,10 +330,10 @@ describe('End-to-End User Project Load and Structural Validation', () => {
                 project_name: VALID_PROJECT_ID,
                 project_root_dir: path.join(tempWorkspace, VALID_PROJECT_ID),
                 workspace_dir: tempWorkspace,
-                backend_status: 'initialized',
-                runtime_status: 'initialized',
-                is_synthesizable: true,
-                is_synthesis_completed: false
+                synthesis_status: {
+                    is_synthesizable: true,
+                    is_synthesis_completed: false
+                }
             });
 
             const res = await fetch(`${baseUrl}/api/project-state`);
@@ -353,9 +341,9 @@ describe('End-to-End User Project Load and Structural Validation', () => {
 
             const state = await res.json();
             expect(state.project_id).toBe(VALID_PROJECT_ID);
-            expect(state.backend_status).toBe('initialized');
-            expect(state.runtime_status).toBe('initialized');
-            expect(state.is_synthesizable).toBe(true);
+            expect(state.synthesis_status).toBeDefined();
+            expect(state.synthesis_status.is_synthesizable).toBe(true);
+            expect(state.synthesis_status.is_synthesis_completed).toBe(false);
             expect(Array.isArray(state.artifacts)).toBe(true);
             expect(state.artifacts.length).toBeGreaterThan(0);
         });

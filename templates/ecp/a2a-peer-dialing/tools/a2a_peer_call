@@ -60,7 +60,14 @@ for env_var in ("MESH_ROOT", "MOSAIC_ROOT"):
             if os.path.isdir(os.path.join(root_val, mod)) and root_val not in sys.path:
                 sys.path.insert(0, root_val)
 
-for dev_path in ("/Users/vivek/Agentics/MESH_Dev", "/Users/vivek/Agentics/MESH_Installed"):
+for dev_path in (
+    os.path.expanduser("~/Agentics/MOSAIC"),
+    os.path.expanduser("~/Agentics/MESH_Dev"),
+    os.path.expanduser("~/Agentics/MESH_Installed"),
+    "/Users/vivek/Agentics/MESH_Dev",
+    "/Users/vivek/Agentics/MESH_Installed",
+    "/home/vivekv/Agentics/MOSAIC"
+):
     if os.path.isdir(dev_path) and dev_path not in sys.path:
         sys.path.insert(0, dev_path)
 

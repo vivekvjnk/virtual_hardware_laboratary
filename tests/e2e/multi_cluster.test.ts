@@ -8,7 +8,7 @@ import { execSync } from 'child_process';
 import sqlite3 from 'sqlite3';
 import { open } from 'sqlite';
 import { VHLWebUI } from '../../src/workspace/vhlWebUI.js';
-import { VHLWorkspaceManager } from '../../src/workspace/vhlWorkspaceManager.js';
+import { VHLWorkspaceManager } from '../../src/workspace/workspaceManager.js';
 import { ClusterSupervisor } from '../../src/workspace/clusterSupervisor.js';
 import { scaffoldModuleCluster, scaffoldRootCluster } from '../../src/workspace/clusterScaffolding.js';
 import { PROJECT_ROOT } from '../../src/config/paths.js';
@@ -137,14 +137,25 @@ describe('MESH Multi-Cluster Architecture End-to-End Test Suite', () => {
 
             const validateScript = `
 import sys
+import os
 from pathlib import Path
-for dev_path in ["/Users/vivek/Agentics/MESH_Dev", "/Users/vivek/Agentics/MESH_Installed"]:
-    if dev_path not in sys.path:
+for dev_path in [
+    os.path.expanduser("~/Agentics/MOSAIC"),
+    os.path.expanduser("~/Agentics/MESH_Dev"),
+    os.path.expanduser("~/Agentics/MESH_Installed"),
+    "/Users/vivek/Agentics/MESH_Dev",
+    "/Users/vivek/Agentics/MESH_Installed",
+    "/home/vivekv/Agentics/MOSAIC"
+]:
+    if os.path.isdir(dev_path) and dev_path not in sys.path:
         sys.path.insert(0, dev_path)
 try:
     from mesh.core.card_validator import load_and_validate_agent_card_file
 except ImportError:
-    from mesh.core.card_validator import load_and_validate_agent_card_file
+    try:
+        from mosaic.core.card_validator import load_and_validate_agent_card_file
+    except ImportError:
+        from mesh.core.card_validator import load_and_validate_agent_card_file
 
 paths = sys.argv[1:]
 for p in paths:

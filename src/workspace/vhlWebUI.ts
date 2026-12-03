@@ -1,7 +1,6 @@
 import { spawn, ChildProcess } from "child_process";
 import * as path from "path";
 import * as http from "http";
-import httpProxy from "http-proxy";
 import * as fs from "fs/promises";
 import { existsSync } from "fs";
 import * as crypto from "crypto";
@@ -13,7 +12,7 @@ import { LocalFileSystemProvider } from '../editor/localFilesystem.js';
 import { getProjectRootDir, getProjectDir, projectContext, getProjectState, setProjectState } from './projectContext.js';
 import sqlite3 from 'sqlite3';
 import { open } from 'sqlite';
-import { VHLWorkspaceManager } from './vhlWorkspaceManager.js';
+import { VHLWorkspaceManager } from './workspaceManager.js';
 import { ClusterSupervisor } from './clusterSupervisor.js';
 import { formatUrl } from '../config/network.js';
 
@@ -30,12 +29,13 @@ export async function isValidVhlProject(
     return { valid: false, reason: "Directory does not exist" };
   }
 
-  // a) Standard Multi-Worktree VHL project: contains '.vhl/state.db' OR a '<projectId>_root' directory
+  // 1. Authoritative VHL project: contains '.vhl/state.db'
   const stateDbPath = path.join(projectPath, ".vhl", "state.db");
   if (existsSync(stateDbPath)) {
     return { valid: true };
   }
 
+  // 2. Multi-worktree structure: contains '<projectId>_root' or any '*_root' directory
   const projectRootDir = path.join(projectPath, `${projectId}_root`);
   try {
     const rootStat = await fs.stat(projectRootDir);
@@ -46,22 +46,48 @@ export async function isValidVhlProject(
     // Not a multi-worktree root dir
   }
 
-  // b) Standalone/Direct VHL project (e.g. bms-project): contains '.git' AND ('index.circuit.tsx' OR 'tscircuit.config.json' OR module subdirectories with 'Workspace' / '.scud' / '.tsx')
-  const gitDir = path.join(projectPath, ".git");
-  if (existsSync(gitDir)) {
-    if (existsSync(path.join(projectPath, "index.circuit.tsx"))) {
-      return { valid: true };
+  try {
+    const entries = await fs.readdir(projectPath, { withFileTypes: true });
+
+    // Check for custom *_root directories containing .vhl or circuit files
+    for (const entry of entries) {
+      if (entry.isDirectory() && entry.name.endsWith("_root")) {
+        if (existsSync(path.join(projectPath, entry.name, ".vhl", "state.db"))) {
+          return { valid: true };
+        }
+      }
     }
-    if (existsSync(path.join(projectPath, "tscircuit.config.json"))) {
+
+    // 3. Universal standardized layout: system-boundary.md, or modules/ or assemblies/
+    if (existsSync(path.join(projectPath, "system-boundary.md"))) {
       return { valid: true };
     }
 
-    try {
-      const entries = await fs.readdir(projectPath, { withFileTypes: true });
+    const hasModulesDir = entries.some(e => e.isDirectory() && e.name === "modules");
+    if (hasModulesDir) {
+      const modEntries = await fs.readdir(path.join(projectPath, "modules")).catch(() => []);
+      if (modEntries.length > 0) return { valid: true };
+    }
+
+    const hasAssembliesDir = entries.some(e => e.isDirectory() && e.name === "assemblies");
+    if (hasAssembliesDir) {
+      const asmEntries = await fs.readdir(path.join(projectPath, "assemblies")).catch(() => []);
+      if (asmEntries.length > 0) return { valid: true };
+    }
+
+    // 4. Standalone / direct VHL project: contains .git AND circuit markers
+    const gitDir = path.join(projectPath, ".git");
+    if (existsSync(gitDir)) {
+      if (
+        existsSync(path.join(projectPath, "index.circuit.tsx")) ||
+        existsSync(path.join(projectPath, "tscircuit.config.json"))
+      ) {
+        return { valid: true };
+      }
 
       // Direct circuit or SCUD file in standalone project
       const hasDirectVhlFiles = entries.some(
-        e => e.isFile() && (e.name.endsWith(".tsx") || e.name.endsWith(".scud") || e.name.endsWith(".scud.json"))
+        e => e.isFile() && (e.name.endsWith(".circuit.tsx") || e.name.endsWith(".scud") || e.name.endsWith(".scud.json"))
       );
       if (hasDirectVhlFiles) {
         return { valid: true };
@@ -69,7 +95,7 @@ export async function isValidVhlProject(
 
       // Check module subdirectories
       for (const entry of entries) {
-        if (entry.isDirectory() && entry.name !== ".git") {
+        if (entry.isDirectory() && entry.name !== ".git" && !entry.name.startsWith(".")) {
           const subDirPath = path.join(projectPath, entry.name);
           if (existsSync(path.join(subDirPath, "Workspace"))) {
             return { valid: true };
@@ -87,14 +113,14 @@ export async function isValidVhlProject(
           }
         }
       }
-    } catch {
-      // ignore error reading dir
     }
+  } catch {
+    // ignore error reading dir
   }
 
   return {
     valid: false,
-    reason: "Directory lacks required VHL structure (.vhl/state.db, project_root directory, or .git repository with circuit files)"
+    reason: "Directory lacks required VHL structure (.vhl/state.db, project_root directory, modules/assemblies layout, or .git repository with circuit files)"
   };
 }
 
@@ -103,14 +129,11 @@ export class VHLWebUI {
   private currentDevServerPath: string | null = null;
   private currentEntryFile: string | null = null;
   private devServerLock: Promise<void> = Promise.resolve();
-  private gatewayServer: http.Server | null = null;
-  private isGatewayStarted: boolean = false;
   private apiServer: http.Server | null = null;
   private fileSystemProvider: LocalFileSystemProvider;
   private workspaceManager: VHLWorkspaceManager;
   private clusterSupervisor: ClusterSupervisor;
 
-  private readonly GATEWAY_PORT = parseInt(process.env.VHL_WEBUI_PORT || "3020");
   private readonly TSC_DEV_PORT = 3021;
   private readonly API_PORT: number;
   private actualApiPort: number = 0;
@@ -146,54 +169,14 @@ export class VHLWebUI {
     }
 
     const projectDir = path.isAbsolute(project_id) ? project_id : path.join(this.workspaceDir, project_id);
-    let dbPath: string | null = null;
-    // TODO: Remove all `dbPath` checks except case `a`
-    // a) Check path.join(this.workspaceDir, project_id, '.vhl', 'state.db')
-    const directDb = path.join(projectDir, '.vhl', 'state.db');
-    if (existsSync(directDb)) {
-      dbPath = directDb;
-    }
+    const dbPath = path.join(projectDir, '.vhl', 'state.db');
 
-    // b) Check path.join(this.workspaceDir, project_id, `${project_id}_root`, '.vhl', 'state.db')
-    if (!dbPath) {
-      const namedRootDb = path.join(projectDir, `${path.basename(project_id)}_root`, '.vhl', 'state.db');
-      if (existsSync(namedRootDb)) {
-        dbPath = namedRootDb;
-      }
-    }
-
-    // c) Any '*_root/.vhl/state.db' subfolder
-    if (!dbPath) {
-      try {
-        const entries = await fs.readdir(projectDir, { withFileTypes: true });
-        for (const entry of entries) {
-          if (entry.isDirectory() && entry.name.endsWith('_root')) {
-            const candidateDb = path.join(projectDir, entry.name, '.vhl', 'state.db');
-            if (existsSync(candidateDb)) {
-              dbPath = candidateDb;
-              break;
-            }
-          }
-        }
-      } catch (e) {
-        // Ignore directory read error
-      }
-    }
-
-    // Fallback: Check if set in projectContext
-    if (!dbPath && project_id === projectContext.project_id) {
-      const ctxRootDir = getProjectRootDir();
-      if (ctxRootDir && existsSync(path.join(ctxRootDir, '.vhl', 'state.db'))) {
-        dbPath = path.join(ctxRootDir, '.vhl', 'state.db');
-      }
-    }
-
-    if (!dbPath) {
-      console.warn(`[VHLWebUI] state.db not found for project ${project_id} in ${projectDir}`);
+    if (!existsSync(dbPath)) {
+      console.warn(`[VHLWebUI] state.db not found for project ${project_id} at ${dbPath}`);
       return [];
     }
 
-    console.log(`[VHLWebUI] Searching for database at: ${dbPath}`);
+    console.log(`[VHLWebUI] Reading modules from authoritative database at: ${dbPath}`);
     try {
       const db = await open({
         filename: dbPath,
@@ -209,18 +192,35 @@ export class VHLWebUI {
   }
 
   private async getCircuitJson(project_id: string, module_name: string): Promise<any> {
-    const projectDir = getProjectDir(module_name);
-    if (!projectDir) {
-      throw new Error("Project directory not set");
+    const worktreePath = this.workspaceManager.worktrees[module_name] ||
+      path.join(this.workspaceDir, project_id, `${project_id}_${module_name}`);
+    const projectRoot = this.workspaceManager.project_root ||
+      (path.isAbsolute(project_id) ? project_id : path.join(this.workspaceDir, project_id));
+
+    const candidatePaths = [
+      path.join(worktreePath, 'modules', module_name, 'circuit.json'),
+      path.join(worktreePath, 'modules', module_name, 'dist', 'circuit.json'),
+      path.join(worktreePath, 'dist', module_name, 'circuit.json'),
+      path.join(worktreePath, 'dist', 'circuit.json'),
+      path.join(worktreePath, '.vhl_eval', module_name, 'circuit.json'),
+      path.join(worktreePath, 'circuit.json'),
+      path.join(projectRoot, 'modules', module_name, 'circuit.json'),
+      path.join(projectRoot, 'dist', module_name, 'circuit.json'),
+      // Legacy paths
+      path.join(worktreePath, 'dist', module_name, 'Workspace', module_name, 'circuit.json'),
+      path.join(worktreePath, module_name, 'Workspace', 'circuit.json'),
+      path.join(worktreePath, module_name, 'Workspace', module_name, 'circuit.json')
+    ];
+
+    for (const candidate of candidatePaths) {
+      if (existsSync(candidate)) {
+        console.log(`[VHLWebUI] Loading circuit.json from: ${candidate}`);
+        const content = await fs.readFile(candidate, 'utf-8');
+        return JSON.parse(content);
+      }
     }
-    // Main circuit code: projectState.workspace_dir/{project_id}_{module_name}/{module_name}/Workspace/{module_name}.tsx
-    // Imports path: projectState.workspace_dir/{project_id}_{module_name}/{module_name}/Workspace/imports/
-    const circuitJsonPath = path.join(projectDir, 'dist', module_name, 'Workspace', module_name, 'circuit.json');
 
-    console.log(`[VHLWebUI] Loading circuit.json from: ${circuitJsonPath}`);
-
-    const content = await fs.readFile(circuitJsonPath, 'utf-8');
-    return JSON.parse(content);
+    throw new Error(`circuit.json not found for module '${module_name}' in project '${project_id}'`);
   }
 
   private setupAPIServer() {
@@ -345,11 +345,41 @@ export class VHLWebUI {
       }
     });
 
+    app.get('/api/projects/:projectId/modules/:moduleName/circuit-json', async (req, res) => {
+      const { projectId, moduleName } = req.params;
+      try {
+        const circuitJson = await this.getCircuitJson(projectId, moduleName);
+        res.status(200).send(circuitJson);
+      } catch (err: any) {
+        res.status(404).send({ error: err.message });
+      }
+    });
+
     app.get('/api/projects/:projectId/modules/:moduleName/circuit', async (req, res) => {
       const { projectId, moduleName } = req.params;
       console.log(`[VHLWebUI] Fetching circuit fsMap for project: ${projectId}, module: ${moduleName}`);
       try {
-        const mainFilePath = path.join(this.workspaceDir, projectId, `${projectId}_${moduleName}`, moduleName, 'Workspace', `${moduleName}.tsx`);
+        const candidateMainFiles = [
+          path.join(this.workspaceDir, projectId, `${projectId}_${moduleName}`, 'modules', moduleName, `${moduleName}.tsx`),
+          path.join(this.workspaceDir, projectId, `${projectId}_${moduleName}`, moduleName, 'Workspace', `${moduleName}.tsx`),
+          path.join(this.workspaceDir, projectId, `${projectId}_${moduleName}`, moduleName, `${moduleName}.tsx`),
+          path.join(this.workspaceDir, projectId, `${projectId}_${moduleName}`, `${moduleName}.tsx`),
+          path.join(this.workspaceDir, projectId, 'modules', moduleName, `${moduleName}.tsx`),
+          path.join(this.workspaceDir, projectId, `${moduleName}.tsx`)
+        ];
+
+        let mainFilePath: string | null = null;
+        for (const candidate of candidateMainFiles) {
+          if (existsSync(candidate)) {
+            mainFilePath = candidate;
+            break;
+          }
+        }
+
+        if (!mainFilePath) {
+          return res.status(404).send({ error: `Main circuit file not found for module ${moduleName}` });
+        }
+
         const fsMap: Record<string, string> = {};
 
         // Read main circuit file
@@ -371,24 +401,35 @@ export class VHLWebUI {
         }
 
         // Read imports directory if it exists
-        const importsDir = path.join(this.workspaceDir, projectId, `${projectId}_${moduleName}`, moduleName, 'Workspace', 'imports');
-        try {
-          const files = await fs.readdir(importsDir);
-          for (const file of files) {
-            const filePath = path.join(importsDir, file);
-            const stat = await fs.stat(filePath);
-            if (stat.isFile()) {
-              // Only include tsx/ts files
-              if (file.endsWith('.tsx') || file.endsWith('.ts')) {
-                const content = await fs.readFile(filePath, 'utf-8');
-                fsMap[`./imports/${file}`] = content;
+        const candidateImportsDirs = [
+          path.join(this.workspaceDir, projectId, `${projectId}_${moduleName}`, 'modules', moduleName, 'imports'),
+          path.join(this.workspaceDir, projectId, `${projectId}_${moduleName}`, moduleName, 'Workspace', 'imports'),
+          path.join(this.workspaceDir, projectId, `${projectId}_${moduleName}`, 'imports'),
+          path.join(this.workspaceDir, projectId, 'modules', moduleName, 'imports')
+        ];
+
+        for (const importsDir of candidateImportsDirs) {
+          if (existsSync(importsDir)) {
+            try {
+              const files = await fs.readdir(importsDir);
+              for (const file of files) {
+                const filePath = path.join(importsDir, file);
+                const stat = await fs.stat(filePath);
+                if (stat.isFile()) {
+                  // Only include tsx/ts files
+                  if (file.endsWith('.tsx') || file.endsWith('.ts')) {
+                    const content = await fs.readFile(filePath, 'utf-8');
+                    fsMap[`./imports/${file}`] = content;
+                  }
+                }
               }
+            } catch (err: any) {
+              console.warn(`[VHLWebUI] Imports directory error in ${importsDir}: ${err.message}`);
             }
+            break;
           }
-        } catch (err: any) {
-          console.warn(`[VHLWebUI] Imports directory not read or doesn't exist: ${err.message}`);
         }
-        console.log(`[VHLWebUI] fsMap:`, fsMap)
+        console.log(`[VHLWebUI] fsMap:`, fsMap);
         res.status(200).send(fsMap);
       } catch (err: any) {
         console.error(`[VHLWebUI] Error preparing fsMap:`, err);
@@ -649,8 +690,10 @@ export class VHLWebUI {
           project_root: projectRoot,
           project_root_dir: projectRoot,
           worktrees: info.worktrees,
-          backend_status: 'initialized',
-          runtime_status: 'initialized'
+          synthesis_status: {
+            is_synthesizable: true,
+            is_synthesis_completed: false
+          }
         });
 
         res.status(200).send({
@@ -703,8 +746,10 @@ export class VHLWebUI {
           project_root: projectRoot,
           project_root_dir: projectRoot,
           worktrees,
-          backend_status: 'initialized',
-          runtime_status: 'initialized'
+          synthesis_status: {
+            is_synthesizable: true,
+            is_synthesis_completed: false
+          }
         });
 
         res.status(200).send({
@@ -797,36 +842,6 @@ export class VHLWebUI {
     });
   }
 
-  private setupGatewayServer() {
-    if (this.isGatewayStarted) return;
-    this.isGatewayStarted = true;
-
-    const proxy = httpProxy.createProxyServer({
-      target: formatUrl(this.TSC_DEV_PORT),
-      ws: true,
-    });
-
-    proxy.on('error', (err, req, res) => {
-      console.error('[Gateway Proxy] Error:', err.message);
-      if (res && 'writeHead' in res) {
-        res.writeHead(502, { 'Content-Type': 'text/plain' });
-        res.end('Bad Gateway: tsci dev server is not ready yet');
-      }
-    });
-
-    this.gatewayServer = http.createServer((req, res) => {
-      proxy.web(req, res);
-    });
-
-    this.gatewayServer.on('upgrade', (req, socket, head) => {
-      proxy.ws(req, socket, head);
-    });
-
-    this.gatewayServer.listen(this.GATEWAY_PORT, '0.0.0.0', () => {
-      console.log(`[Gateway Proxy] Listening on 0.0.0.0:${this.GATEWAY_PORT}, routing to tsci dev on ${this.TSC_DEV_PORT}`);
-    });
-  }
-
   public async startDevServer(projectPath: string, entryFile: string = ".", circuitName: string | null = null): Promise<void> {
     const previousLock = this.devServerLock;
     let resolveLock: () => void;
@@ -914,8 +929,6 @@ export class VHLWebUI {
             isReady = true;
             console.log("\n[VHLWebUI] Dev server ready event detected: ", projectPath);
 
-            this.setupGatewayServer();
-
             const fullPath = path.isAbsolute(projectPath) ? projectPath : path.join(this.workspaceDir, projectPath);
             const relativePath = path.relative(this.workspaceDir, fullPath);
             const finalEntryFile = circuitName ? `${circuitName}.tsx` : (entryFile !== "." ? entryFile : "index.circuit.tsx");
@@ -965,60 +978,6 @@ export class VHLWebUI {
     }
   }
 
-  public async captureSnapshots(projectPath: string, entryFile: string) {
-    console.log(`[VHLWebUI] Capturing snapshots for ${entryFile} in ${projectPath}`);
-    try {
-      const child = spawn("tsci", ["snapshot", "--update", entryFile], {
-        cwd: projectPath,
-        stdio: 'inherit'
-      });
-
-      child.on('exit', (code) => {
-        if (code === 0) {
-          console.log(`[VHLWebUI] Snapshots captured successfully for ${entryFile}`);
-        } else {
-          console.error(`[VHLWebUI] Snapshots capture failed with code ${code}`);
-        }
-      });
-    } catch (error: any) {
-      console.error(`[VHLWebUI] Error launching snapshots capture: ${error.message}`);
-    }
-  }
-
-  private async generateManifest(rootDir: string): Promise<any> {
-    const manifest: any = {};
-    try {
-      const items = await fs.readdir(rootDir);
-      for (const item of items) {
-        // Ignore hidden files and specific folders to avoid bloat
-        if (item.startsWith('.') && item !== '.vhl_eval') continue;
-        if (item === 'node_modules') continue;
-
-        const itemPath = path.join(rootDir, item);
-        const stats = await fs.stat(itemPath);
-
-        if (stats.isDirectory()) {
-          manifest[item] = await this.generateManifest(itemPath);
-        } else {
-          manifest[item] = await this.getFileHash(itemPath);
-        }
-      }
-    } catch (error) {
-      console.error(`[VHLWebUI] Error generating manifest for ${rootDir}:`, error);
-      return "ACCESS_DENIED";
-    }
-    return manifest;
-  }
-
-  private async getFileHash(filePath: string): Promise<string> {
-    try {
-      const content = await fs.readFile(filePath);
-      return crypto.createHash('sha256').update(content).digest('hex');
-    } catch (error) {
-      return "HASH_ERROR";
-    }
-  }
-
   public async stop() {
     this.isStopped = true;
     if (this.clusterSupervisor) {
@@ -1027,10 +986,6 @@ export class VHLWebUI {
     if (this.devServerProcess) {
       this.devServerProcess.kill();
       this.devServerProcess = null;
-    }
-    if (this.gatewayServer) {
-      this.gatewayServer.close();
-      this.gatewayServer = null;
     }
     if (this.apiServer) {
       await new Promise<void>((resolve) => {

@@ -1,52 +1,104 @@
-import { spawn, ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import net from "node:net";
 import { formatUrl } from "../config/network.js";
+import type {
+  ClusterInstance,
+  ClusterInfo,
+  ClusterRoster,
+  ClusterStatus,
+  ClusterType
+} from "./clusterInterfaces.js";
 
-export interface ClusterInstance {
-  clusterId: string;
-  port: number;
-  url: string;
-  worktreePath: string;
-  type: "assembly" | "module";
-  lead: string;
-  process?: ChildProcess | null;
-  pid?: number | null;
-  status: "stopped" | "starting" | "running" | "error";
-  startedAt?: string;
-  error?: string;
-}
+export type {
+  ClusterInstance,
+  ClusterInfo,
+  ClusterRoster,
+  ClusterStatus,
+  ClusterType
+};
 
-export interface ClusterInfo {
-  clusterId: string;
-  port: number;
-  url: string;
-  worktreePath: string;
-  type: "assembly" | "module";
-  lead: string;
-  status: "stopped" | "starting" | "running" | "error";
-  pid?: number | null;
-  startedAt?: string;
-  error?: string;
-}
-
-export interface ClusterRoster {
-  project_id: string;
-  project_root: string;
-  clusters: Record<string, {
-    name: string;
-    url: string;
-    worktree: string;
-    type: "assembly" | "module";
-    lead: string;
-    port: number;
-  }>;
-}
-
+/**
+ * ============================================================================
+ * CLUSTER SUPERVISOR: ARCHITECTURE & LIFECYCLE MANAGEMENT
+ * ============================================================================
+ * 
+ * ## 1. Design Pattern: Supervisor / Process Manager
+ * The `ClusterSupervisor` acts as an in-process supervisor and process manager
+ * orchestrating the operational lifecycles of autonomous MESH agent cluster hosts
+ * across the VHL project's Git worktrees.
+ * 
+ * Key architectural patterns implemented:
+ * 
+ * - **Supervisor / Daemon Manager Pattern**:
+ *   Coordinates child OS processes (`mesh host`) running asynchronously in dedicated
+ *   worktrees without blocking the parent event loop. Monitors process health,
+ *   captures stderr/stdout diagnostics, and handles graceful teardown.
+ * 
+ * - **Registry Pattern (`this.clusters` Map)**:
+ *   The private `clusters: Map<string, ClusterInstance>` serves as the authoritative
+ *   in-memory registry (Single Source of Truth) for all cluster instances under the
+ *   active project. WebUI REST queries (e.g. `GET /api/clusters`) and orchestrator
+ *   actions query or mutate this registry without direct coupling to raw OS processes.
+ * 
+ * - **Finite State Machine Pattern**:
+ *   Every `ClusterInstance` undergoes deterministic state transitions:
+ *     [STOPPED] --(startCluster)--> [STARTING] --(health check passes)--> [RUNNING]
+ *        ^                             |                                     |
+ *        |                             +----(timeout / spawn crash)--------> [ERROR]
+ *        |                                                                   |
+ *        +-------------------------(stopCluster)-----------------------------+
+ * 
+ * - **Dynamic & Deterministic Port Allocation**:
+ *   Root assembly is bound to port 8000 (or dynamically discovered base port),
+ *   while module worktrees occupy sequential ports 8001..8050. Probes ensure no
+ *   port collisions occur before spawning child processes.
+ * 
+ * ## 2. Cluster Instance Lifecycle Stages
+ * 
+ * 1. **Allocation / Registration (`generateClusterRoster`)**:
+ *    - Invoked when a project is loaded or worktrees change.
+ *    - Inspects worktrees, allocates deterministic ports, and creates `ClusterInstance`
+ *      records initialized to `status: 'stopped'`.
+ *    - Writes authoritative `cluster_roster.json` into each worktree so peer agents
+ *      can resolve peer cluster URLs for cross-worktree A2A dialing.
+ * 
+ * 2. **Spawning / Launch (`startCluster` / `startAllClusters`)**:
+ *    - Transitions state from `'stopped'` (or `'error'`) to `'starting'`.
+ *    - Resolves the MESH CLI binary and validates port availability.
+ *    - Spawns `mesh host --workspace <worktreePath> --port <port> --strict-port --no-reload`.
+ *    - Binds stdio pipes for realtime log tracking.
+ * 
+ * 3. **Readiness Probe & Active Running (`waitForClusterReady`)**:
+ *    - Actively polls the cluster's HTTP endpoint (`GET /api/health` or socket connect)
+ *      with bounded retry backoff (up to 30 attempts / 15 seconds).
+ *    - On readiness confirmation:
+ *      - `status` transitions to `'running'`.
+ *      - `pid` is set to the child process PID.
+ *      - `startedAt` is stamped with the ISO timestamp.
+ *      - `error` field is cleared.
+ * 
+ * 4. **Graceful Teardown (`stopCluster` / `stopAllClusters`)**:
+ *    - Sends `SIGTERM` to the child process PID.
+ *    - Awaits process exit event within a 5000ms grace window.
+ *    - If process fails to exit gracefully within 5s, issues forceful `SIGKILL`.
+ *    - Transitions `status` back to `'stopped'`, clears `pid` and `process` reference.
+ * 
+ * 5. **Error & Crash Recovery (`onProcessExit` / `onProcessError`)**:
+ *    - If child process emits an error event (e.g. `ENOENT` binary missing) or exits
+ *      with a non-zero exit code, status transitions to `'error'`.
+ *    - Detailed diagnostic message is captured in `cluster.error`.
+ *    - Releases child process handle and allows idempotent subsequent restarts.
+ * ============================================================================
+ */
 export class ClusterSupervisor {
+  /**
+   * Authoritative in-memory registry of all cluster instances under the active project.
+   * Maps cluster ID (e.g. 'root', 'power_stage') -> ClusterInstance.
+   */
   private clusters: Map<string, ClusterInstance> = new Map();
   private portAllocations: Map<string, number> = new Map();
 
@@ -401,6 +453,16 @@ export class ClusterSupervisor {
       let stderrBuffer = "";
       proc.stderr?.on("data", (chunk) => {
         stderrBuffer += chunk.toString();
+      });
+
+      proc.on("error", (err) => {
+        if (instance) {
+          instance.status = "error";
+          instance.error = err.message;
+          instance.process = null;
+          instance.pid = null;
+        }
+        console.warn(`[ClusterSupervisor] Cluster '${clusterId}' process error: ${err.message}`);
       });
 
       proc.on("exit", (code) => {

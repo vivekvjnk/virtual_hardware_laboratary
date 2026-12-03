@@ -122,7 +122,7 @@ When initializing or probing the project workspace:
    - Provision assembly cards (`<asm>_archy.json`, `<asm>_ana.json`, `<asm>_layout.json`) for each discovered assembly directory.
    - Generate `workflows/root_governance.md` covering PR merging and HIL escalation protocols.
 
-### Step 3: Refactor Workspace Manager (`src/workspace/vhlWorkspaceManager.ts`)
+### Step 3: Refactor Workspace Manager (`src/workspace/workspaceManager.ts`)
 1. Update module creation and worktree provisioning to use flattened folder structures.
 2. Implement `discoverAssemblies()` and `discoverModules()` filesystem scanners.
 3. Implement `syncStateDbWithFilesystem()` to idempotently reconcile `.vhl/state.db`.
