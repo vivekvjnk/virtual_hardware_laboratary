@@ -1,10 +1,10 @@
-# Implementation Plan: MOSAIC Multi-Cluster Agent Architecture
+# Implementation Plan: MESH Multi-Cluster Agent Architecture
 
 > **Document Version:** 1.0.0  
 > **Date:** 2026-10-06  
 > **Status:** Approved for Implementation  
 > **Target Module:** `vhl-runtime-mosaic` (`feature/mosaic-runtime-migration`)  
-> **Reference Architecture:** [`docs/MOSAIC_Multi_Cluster_Architecture.md`](MOSAIC_Multi_Cluster_Architecture.md)  
+> **Reference Architecture:** [`docs/MESH_Multi_Cluster_Architecture.md`](MESH_Multi_Cluster_Architecture.md)  
 > **Authors:** Wise Turtle (WT) & Crazy Orca (CO)
 
 ---
@@ -14,8 +14,8 @@
 This document specifies the concrete implementation steps, components, and verification milestones to implement the **Federated Multi-Cluster Agent Architecture** inside `vhl-runtime-mosaic`.
 
 ### Core Goals
-1. Automate worktree agent cluster scaffolding so that every project module worktree is an autonomous MOSAIC workspace with its own `.agents/` folder.
-2. Implement the **Cluster Supervisor** inside `vhl-runtime-mosaic` to manage MOSAIC server processes, port allocation (`8000..8050`), and process teardown.
+1. Automate worktree agent cluster scaffolding so that every project module worktree is an autonomous MESH workspace with its own `.agents/` folder.
+2. Implement the **Cluster Supervisor** inside `vhl-runtime-mosaic` to manage MESH server processes, port allocation (`8000..8050`), and process teardown.
 3. Generate and maintain the dynamic **`cluster_roster.json`** address book across all clusters.
 4. Support the **Orchestrator-Worker pattern** locally, with **Federated Archy-to-Archy** communication across clusters.
 5. Support flat, namespaced assembly triads in the root worktree (`<assembly>_archy`, `<assembly>_ana`, `<assembly>_layout`).
@@ -39,7 +39,7 @@ This document specifies the concrete implementation steps, components, and verif
 │  • Generate namespaced cards: <assembly>_archy, <assembly>_ana, <assembly>_layout      │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │  STEP 3: VHL Runtime Cluster Supervisor (src/workspace/clusterSupervisor.ts)           │
-│  • Process management (spawning, monitoring, killing MOSAIC instances)                │
+│  • Process management (spawning, monitoring, killing MESH instances)                  │
 │  • Dynamic port range allocator (Port 8000 for root, 8001..8050 for modules)          │
 │  • Dynamic cluster_roster.json address book generator                                  │
 │  • Express API endpoints: GET /api/clusters, POST /api/clusters/:id/start              │
@@ -59,7 +59,7 @@ This document specifies the concrete implementation steps, components, and verif
 
 ### Step 1: Worktree Cluster Scaffolding & Canonical Skill Distribution
 
-**Objective**: Automatically configure any module worktree as an autonomous MOSAIC cluster.
+**Objective**: Automatically configure any module worktree as an autonomous MESH cluster.
 
 #### Key Tasks:
 1. **Implement `src/workspace/clusterScaffolding.ts`**:
@@ -85,7 +85,7 @@ This document specifies the concrete implementation steps, components, and verif
 
 ### Step 2: Root Assembly Cluster Scaffolding & Namespaced Triads
 
-**Objective**: Configure the root worktree (`<project_id>_root/`) to host multiple assemblies concurrently under a single MOSAIC instance.
+**Objective**: Configure the root worktree (`<project_id>_root/`) to host multiple assemblies concurrently under a single MESH instance.
 
 #### Key Tasks:
 1. **Implement `scaffoldRootCluster(rootWorktreePath: string, projectId: string, assemblies: string[])`**:
@@ -104,7 +104,7 @@ This document specifies the concrete implementation steps, components, and verif
 
 ### Step 3: VHL Runtime Cluster Supervisor (`src/workspace/clusterSupervisor.ts`)
 
-**Objective**: Manage the lifecycle of all MOSAIC server processes across the project.
+**Objective**: Manage the lifecycle of all MESH server processes across the project.
 
 #### Key Tasks:
 1. **Implement Class `ClusterSupervisor`**:
@@ -120,7 +120,7 @@ This document specifies the concrete implementation steps, components, and verif
      * `allocatePort(clusterId: string): number`: Allocates port `8000` for `root`, and sequential ports `8001..8050` for modules.
      * `startCluster(clusterId: string, worktreePath: string): Promise<ClusterInstance>`:
        - Checks for existing running instances using `isPortInUse(port)`.
-       - Spawns `mosaic host --workspace <worktreePath> --port <port> --strict-port`.
+       - Spawns `mesh host --workspace <worktreePath> --port <port> --strict-port`.
        - Polls `/health` or A2A root until responsive (timeout: 15s).
      * `stopCluster(clusterId: string): Promise<void>`:
        - Sends `SIGTERM`, waits 1.5s grace period, then `SIGKILL`.
@@ -139,7 +139,7 @@ This document specifies the concrete implementation steps, components, and verif
    - In `vhl-runtime-mosaic/start.sh`: Ensure cleanup trap calls `clusterSupervisor.stopAllClusters()`.
 
 **Definition of Done (DoD)**:
-- VHL Runtime can start and stop multiple isolated MOSAIC clusters on independent ports without port collisions or orphaned processes.
+- VHL Runtime can start and stop multiple isolated MESH clusters on independent ports without port collisions or orphaned processes.
 
 ---
 
@@ -205,4 +205,4 @@ This document specifies the concrete implementation steps, components, and verif
 2. **Frozen Baseline**:
    - `vhl-agent-backend` and `vhl-runtime` on `module/runtime` remain frozen and untouched.
 3. **Deterministic Sandbox**:
-   - All MOSAIC cluster processes are supervised child processes with tracked PIDs and verified shutdown traps.
+   - All MESH cluster processes are supervised child processes with tracked PIDs and verified shutdown traps.

@@ -44,17 +44,17 @@ Rather than running all agents in a single monolithic container or using a rigid
 ```
 
 ### Core Principles
-1. **Cognitive Isolation by Worktree**: Each hardware module is maintained in a dedicated Git worktree. A dedicated MOSAIC server instance runs inside each worktree as an **Agent Cluster**.
+1. **Cognitive Isolation by Worktree**: Each hardware module is maintained in a dedicated Git worktree. A dedicated MESH server instance runs inside each worktree as an **Agent Cluster**.
 2. **Orchestrator-Worker Hierarchy**: Within each cluster, **Archy** is the lead orchestrator; **Librarian** and **ANA-D** are specialized domain workers. Workers never see outside files or external agents.
 3. **Federated Archy Gateway**: Archies act as diplomatic gateways between modules, collaborating across clusters over standard **Agent2Agent (A2A)** protocol to align interface boundaries.
-4. **Single-Server Main Worktree for Assemblies**: The root worktree hosts top-level assemblies using flat, prefixed agent triads (`<assembly>_archy`, `<assembly>_ana`, `<assembly>_layout`) under a single MOSAIC instance, preventing filesystem lock conflicts.
+4. **Single-Server Main Worktree for Assemblies**: The root worktree hosts top-level assemblies using flat, prefixed agent triads (`<assembly>_archy`, `<assembly>_ana`, `<assembly>_layout`) under a single MESH instance, preventing filesystem lock conflicts.
 
 ---
 
 ## 2. Module Worktree Agent Clusters
 
 ### 2.1 The Module Triad
-Every module worktree (e.g., `bms-project_e0505ca9_bms-monitor-module/`) hosts an independent MOSAIC instance running on a dedicated port (e.g. `8001`):
+Every module worktree (e.g., `bms-project_e0505ca9_bms-monitor-module/`) hosts an independent MESH instance running on a dedicated port (e.g. `8001`):
 
 | Agent Name | Role | Primary Responsibilities | Allowed Skills |
 | :--- | :--- | :--- | :--- |
@@ -64,7 +64,7 @@ Every module worktree (e.g., `bms-project_e0505ca9_bms-monitor-module/`) hosts a
 
 ### 2.2 In-Cluster Communication Mechanics
 - Within a module cluster, all agents are registered under the local `.agents/well_known/` directory.
-- Peer discovery occurs natively through MOSAIC’s local instance lock (`.mosaic.lock`).
+- Peer discovery occurs natively through MESH’s local instance lock (`.mesh.lock`).
 - Intra-cluster delegation requires no external URLs:
   ```bash
   # Archy delegates footprint resolution to Librarian
@@ -149,7 +149,7 @@ When `bms-monitor-module.archy` needs to verify signal polarity with `communicat
      --peer archy \
      --message "Confirm UART TX/RX pin polarity connecting to BQ79616 digital isolator U2"
    ```
-3. The remote MOSAIC cluster on port `8002` receives the request, dispatches it to its local `archy`, executes the reasoning, and emits an asynchronous callback envelope.
+3. The remote MESH cluster on port `8002` receives the request, dispatches it to its local `archy`, executes the reasoning, and emits an asynchronous callback envelope.
 4. `bms-monitor-module.archy` updates its SCUD Section 1 (Signal Flow) with the confirmed contract.
 
 ### 3.3 Bounded Inter-Cluster Recursion & Anti-Loop Safeguards
@@ -166,8 +166,8 @@ To uphold **Invariant 5**:
 ## 4. Main Worktree: Assembly-Level Flat Cluster
 
 ### 4.1 The Single-Server Constraint on Root
-- MOSAIC enforces `WorkspaceLockManager`: **Only one MOSAIC instance is permitted per workspace directory**.
-- Because assemblies (`control-circuit`, `power-circuit`, `index.circuit.tsx`) all reside within the root worktree (`bms-project_e0505ca9_root`), the root worktree runs **one MOSAIC server instance** on Port `8000`.
+- MESH enforces `WorkspaceLockManager`: **Only one MESH instance is permitted per workspace directory**.
+- Because assemblies (`control-circuit`, `power-circuit`, `index.circuit.tsx`) all reside within the root worktree (`bms-project_e0505ca9_root`), the root worktree runs **one MESH server instance** on Port `8000`.
 
 ### 4.2 Namespaced Assembly Triads
 To support multiple assemblies concurrently without collisions, assembly agents are namespaced by assembly identifier:
@@ -205,7 +205,7 @@ Rather than requiring developers to manually spawn 8 background terminal process
      * Detects project modules and worktree paths via `VHLWorkspaceManager`.
      * Scaffolds `.agents/` and provisions canonical ECP skills if not present.
      * Writes updated `cluster_roster.json` into each worktree.
-     * Spawns the Root Cluster and active Module Clusters via `mosaic host`.
+     * Spawns the Root Cluster and active Module Clusters via `mesh host`.
    - **On `POST /api/close-project` or Server Shutdown**:
      * Sends `SIGTERM` followed by `SIGKILL` to all spawned cluster process trees.
      * Guarantees all allocated ports (8000..8050) are freed.
@@ -238,7 +238,7 @@ During worktree initialization:
 
 ## 7. Concrete Walkthrough: BMS Project (`bms-project_e0505ca9`)
 
-| Component | Filesystem Location | MOSAIC Cluster Role | Port | Active Agents |
+| Component | Filesystem Location | MESH Cluster Role | Port | Active Agents |
 | :--- | :--- | :--- | :---: | :--- |
 | **Project Root** | `bms-project_e0505ca9_root` | Root Assembly Cluster | **`8000`** | `control_archy`, `control_ana`, `control_layout`, `power_archy`, `power_ana`, `power_layout` |
 | **BMS Monitor** | `bms-project_e0505ca9_bms-monitor-module` | Dedicated Module Cluster | **`8001`** | `archy`, `librarian`, `ana` |
