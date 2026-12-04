@@ -28,17 +28,37 @@ export default function AgentChat({
   const [loading, setLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const isAtBottomRef = useRef<boolean>(true);
+  const initialLoadDoneRef = useRef<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const agentId = `${moduleName}.${agentType}`;
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  const handleScroll = () => {
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    const isNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
+    isAtBottomRef.current = isNearBottom;
+  };
+
+  const scrollToBottom = (force = false) => {
+    if (force || isAtBottomRef.current) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
   };
 
   useEffect(() => {
-    scrollToBottom();
+    if (!initialLoadDoneRef.current && messages.length > 0) {
+      initialLoadDoneRef.current = true;
+      messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
+      isAtBottomRef.current = true;
+      return;
+    }
+    if (isAtBottomRef.current) {
+      scrollToBottom();
+    }
   }, [messages]);
 
   const handleCopy = (id: string, text: string) => {
@@ -64,8 +84,23 @@ export default function AgentChat({
       try {
         const response = await fetch(`/api/agents/${agentId}/messages`);
         const data = await response.json();
-        if (data.messages) {
-          setMessages(data.messages);
+        if (data.messages && Array.isArray(data.messages)) {
+          setMessages(prev => {
+            if (prev.length !== data.messages.length) {
+              return data.messages;
+            }
+            const isDifferent = data.messages.some((newMsg: Message, idx: number) => {
+              const oldMsg = prev[idx];
+              return (
+                !oldMsg ||
+                oldMsg.id !== newMsg.id ||
+                oldMsg.sender !== newMsg.sender ||
+                oldMsg.payload?.text !== newMsg.payload?.text ||
+                oldMsg.timestamp !== newMsg.timestamp
+              );
+            });
+            return isDifferent ? data.messages : prev;
+          });
         }
       } catch (err) {
         console.error('Error fetching messages:', err);
@@ -110,7 +145,9 @@ export default function AgentChat({
               payload: { text: `[File: ${file.name}] ${input}` },
               timestamp: new Date().toISOString()
           };
+          isAtBottomRef.current = true;
           setMessages(prev => [...prev, newMessage]);
+          setTimeout(() => scrollToBottom(true), 50);
           setLoading(false);
           return;
         }
@@ -134,7 +171,9 @@ export default function AgentChat({
             payload: { text: file ? `[File: ${file.name}] ${input}` : input },
             timestamp: new Date().toISOString()
         };
+        isAtBottomRef.current = true;
         setMessages(prev => [...prev, newMessage]);
+        setTimeout(() => scrollToBottom(true), 50);
       }
     } catch (err) {
       console.error('Error sending message:', err);
@@ -251,17 +290,22 @@ export default function AgentChat({
         )}
 
         {/* Messages Body */}
-        <div style={{
-          flexGrow: 1,
-          minHeight: 0,
-          overflowY: 'auto',
-          padding: isEmbedded ? '0.75rem' : '1rem',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: isEmbedded ? '0.75rem' : '1rem',
-          backgroundColor: '#020617',
-          borderRadius: isEmbedded ? '0.75rem' : 0
-        }}>
+        <div 
+          ref={messagesContainerRef}
+          onScroll={handleScroll}
+          data-testid="agent-chat-messages"
+          style={{
+            flexGrow: 1,
+            minHeight: 0,
+            overflowY: 'auto',
+            padding: isEmbedded ? '0.75rem' : '1rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: isEmbedded ? '0.75rem' : '1rem',
+            backgroundColor: '#020617',
+            borderRadius: isEmbedded ? '0.75rem' : 0
+          }}
+        >
           {messages.length === 0 ? (
             <div style={{ textAlign: 'center', color: '#64748b', marginTop: '2.5rem', fontSize: '0.875rem' }}>
               No messages yet. Start the conversation!
