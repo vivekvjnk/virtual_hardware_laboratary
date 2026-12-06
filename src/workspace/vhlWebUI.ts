@@ -35,21 +35,33 @@ export async function isValidVhlProject(
     return { valid: true };
   }
 
-  // 2. Multi-worktree structure: contains '<projectId>_root' or any '*_root' directory
+  // 2. Standard Bare-Repo Multi-Worktree VHL project: contains 'root' worktree
+  const rootWorktree = path.join(projectPath, "root");
+  if (existsSync(rootWorktree)) {
+    try {
+      const rootStat = await fs.stat(rootWorktree);
+      if (rootStat.isDirectory()) {
+        const hasSystemBoundary = existsSync(path.join(rootWorktree, "system-boundary.md"));
+        const hasCircuitConfig = existsSync(path.join(rootWorktree, "index.circuit.tsx")) ||
+                                 existsSync(path.join(rootWorktree, "tscircuit.config.json"));
+        const rootEntries = await fs.readdir(rootWorktree).catch(() => []);
+        const hasAssemblyArtifacts = rootEntries.some(f => f.endsWith(".scud") || f.endsWith(".circuit.tsx") || f.endsWith(".tsx"));
+        if (hasSystemBoundary || hasCircuitConfig || hasAssemblyArtifacts) {
+          return { valid: true };
+        }
+      }
+    } catch {}
+  }
+
+  // 3. Nested / Legacy Multi-worktree structure: contains '<projectId>_root' or any '*_root' directory with .vhl/state.db
   const projectRootDir = path.join(projectPath, `${projectId}_root`);
-  try {
-    const rootStat = await fs.stat(projectRootDir);
-    if (rootStat.isDirectory()) {
-      return { valid: true };
-    }
-  } catch {
-    // Not a multi-worktree root dir
+  if (existsSync(path.join(projectRootDir, ".vhl", "state.db"))) {
+    return { valid: true };
   }
 
   try {
     const entries = await fs.readdir(projectPath, { withFileTypes: true });
 
-    // Check for custom *_root directories containing .vhl or circuit files
     for (const entry of entries) {
       if (entry.isDirectory() && entry.name.endsWith("_root")) {
         if (existsSync(path.join(projectPath, entry.name, ".vhl", "state.db"))) {
@@ -58,7 +70,7 @@ export async function isValidVhlProject(
       }
     }
 
-    // 3. Universal standardized layout: system-boundary.md, or modules/ or assemblies/
+    // 4. Universal standardized layout at project root: system-boundary.md, or modules/ or assemblies/
     if (existsSync(path.join(projectPath, "system-boundary.md"))) {
       return { valid: true };
     }
@@ -75,7 +87,7 @@ export async function isValidVhlProject(
       if (asmEntries.length > 0) return { valid: true };
     }
 
-    // 4. Standalone / direct VHL project: contains .git AND circuit markers
+    // 5. Standalone / direct VHL project: contains .git AND circuit markers at project root
     const gitDir = path.join(projectPath, ".git");
     if (existsSync(gitDir)) {
       if (
@@ -85,42 +97,18 @@ export async function isValidVhlProject(
         return { valid: true };
       }
 
-      // Direct circuit or SCUD file in standalone project
       const hasDirectVhlFiles = entries.some(
         e => e.isFile() && (e.name.endsWith(".circuit.tsx") || e.name.endsWith(".scud") || e.name.endsWith(".scud.json"))
       );
       if (hasDirectVhlFiles) {
         return { valid: true };
       }
-
-      // Check module subdirectories
-      for (const entry of entries) {
-        if (entry.isDirectory() && entry.name !== ".git" && !entry.name.startsWith(".")) {
-          const subDirPath = path.join(projectPath, entry.name);
-          if (existsSync(path.join(subDirPath, "Workspace"))) {
-            return { valid: true };
-          }
-          try {
-            const subEntries = await fs.readdir(subDirPath);
-            const hasModuleVhlFile = subEntries.some(
-              file => file.endsWith(".tsx") || file.endsWith(".scud") || file.endsWith(".scud.json")
-            );
-            if (hasModuleVhlFile) {
-              return { valid: true };
-            }
-          } catch {
-            // ignore unreadable subdirectory
-          }
-        }
-      }
     }
-  } catch {
-    // ignore error reading dir
-  }
+  } catch {}
 
   return {
     valid: false,
-    reason: "Directory lacks required VHL structure (.vhl/state.db, project_root directory, modules/assemblies layout, or .git repository with circuit files)"
+    reason: "Directory lacks required VHL structure (.vhl/state.db, root worktree with circuit definitions, or .git repository with circuit files)"
   };
 }
 
@@ -193,23 +181,20 @@ export class VHLWebUI {
 
   private async getCircuitJson(project_id: string, module_name: string): Promise<any> {
     const worktreePath = this.workspaceManager.worktrees[module_name] ||
-      path.join(this.workspaceDir, project_id, `${project_id}_${module_name}`);
+      path.join(this.workspaceDir, project_id, module_name);
     const projectRoot = this.workspaceManager.project_root ||
       (path.isAbsolute(project_id) ? project_id : path.join(this.workspaceDir, project_id));
 
     const candidatePaths = [
-      path.join(worktreePath, 'modules', module_name, 'circuit.json'),
-      path.join(worktreePath, 'modules', module_name, 'dist', 'circuit.json'),
-      path.join(worktreePath, 'dist', module_name, 'circuit.json'),
-      path.join(worktreePath, 'dist', 'circuit.json'),
-      path.join(worktreePath, '.vhl_eval', module_name, 'circuit.json'),
+      path.join(worktreePath, `${module_name}.circuit.json`),
       path.join(worktreePath, 'circuit.json'),
-      path.join(projectRoot, 'modules', module_name, 'circuit.json'),
-      path.join(projectRoot, 'dist', module_name, 'circuit.json'),
-      // Legacy paths
-      path.join(worktreePath, 'dist', module_name, 'Workspace', module_name, 'circuit.json'),
+      path.join(worktreePath, 'dist', `${module_name}.circuit.json`),
+      path.join(worktreePath, 'dist', 'circuit.json'),
+      path.join(worktreePath, 'dist', module_name, 'circuit.json'),
+      path.join(worktreePath, 'modules', module_name, 'circuit.json'),
       path.join(worktreePath, module_name, 'Workspace', 'circuit.json'),
-      path.join(worktreePath, module_name, 'Workspace', module_name, 'circuit.json')
+      path.join(projectRoot, 'modules', module_name, 'circuit.json'),
+      path.join(projectRoot, 'dist', module_name, 'circuit.json')
     ];
 
     for (const candidate of candidatePaths) {
@@ -345,26 +330,43 @@ export class VHLWebUI {
       }
     });
 
-    app.get('/api/projects/:projectId/modules/:moduleName/circuit-json', async (req, res) => {
-      const { projectId, moduleName } = req.params;
+    const handleCircuitJsonRequest = async (rawProjectId: string, rawModuleName: string, res: express.Response) => {
+      const projectId = path.basename(decodeURIComponent(rawProjectId));
+      const moduleName = decodeURIComponent(rawModuleName);
       try {
         const circuitJson = await this.getCircuitJson(projectId, moduleName);
         res.status(200).send(circuitJson);
       } catch (err: any) {
         res.status(404).send({ error: err.message });
       }
+    };
+
+    app.get('/api/projects/:projectId/modules/:moduleName/circuit-json', async (req, res) => {
+      await handleCircuitJsonRequest(req.params.projectId, req.params.moduleName, res);
     });
 
-    app.get('/api/projects/:projectId/modules/:moduleName/circuit', async (req, res) => {
-      const { projectId, moduleName } = req.params;
+    app.get(/^\/api\/projects\/(.+)\/modules\/([^\/]+)\/circuit-json$/, async (req, res) => {
+      await handleCircuitJsonRequest(req.params[0], req.params[1], res);
+    });
+
+    const handleCircuitRequest = async (rawProjectId: string, rawModuleName: string, res: express.Response) => {
+      const projectId = path.basename(decodeURIComponent(rawProjectId));
+      const moduleName = decodeURIComponent(rawModuleName);
       console.log(`[VHLWebUI] Fetching circuit fsMap for project: ${projectId}, module: ${moduleName}`);
       try {
+        const wt = this.workspaceManager.worktrees[moduleName] ||
+                   path.join(this.workspaceDir, projectId, moduleName) ||
+                   path.join(this.workspaceManager.project_root || '', moduleName);
         const candidateMainFiles = [
-          path.join(this.workspaceDir, projectId, `${projectId}_${moduleName}`, 'modules', moduleName, `${moduleName}.tsx`),
-          path.join(this.workspaceDir, projectId, `${projectId}_${moduleName}`, moduleName, 'Workspace', `${moduleName}.tsx`),
-          path.join(this.workspaceDir, projectId, `${projectId}_${moduleName}`, moduleName, `${moduleName}.tsx`),
-          path.join(this.workspaceDir, projectId, `${projectId}_${moduleName}`, `${moduleName}.tsx`),
-          path.join(this.workspaceDir, projectId, 'modules', moduleName, `${moduleName}.tsx`),
+          path.join(wt, `${moduleName}.tsx`),
+          path.join(wt, moduleName, `${moduleName}.tsx`),
+          path.join(wt, moduleName, 'Workspace', `${moduleName}.tsx`),
+          path.join(wt, 'modules', moduleName, `${moduleName}.tsx`),
+          path.join(wt, 'Workspace', `${moduleName}.tsx`),
+          path.join(this.workspaceDir, projectId, moduleName, `${moduleName}.tsx`),
+          path.join(this.workspaceDir, projectId, moduleName, moduleName, `${moduleName}.tsx`),
+          path.join(this.workspaceDir, projectId, moduleName, moduleName, 'Workspace', `${moduleName}.tsx`),
+          path.join(this.workspaceDir, projectId, 'root', `${moduleName}.tsx`),
           path.join(this.workspaceDir, projectId, `${moduleName}.tsx`)
         ];
 
@@ -402,10 +404,12 @@ export class VHLWebUI {
 
         // Read imports directory if it exists
         const candidateImportsDirs = [
-          path.join(this.workspaceDir, projectId, `${projectId}_${moduleName}`, 'modules', moduleName, 'imports'),
-          path.join(this.workspaceDir, projectId, `${projectId}_${moduleName}`, moduleName, 'Workspace', 'imports'),
-          path.join(this.workspaceDir, projectId, `${projectId}_${moduleName}`, 'imports'),
-          path.join(this.workspaceDir, projectId, 'modules', moduleName, 'imports')
+          path.join(wt, 'imports'),
+          path.join(wt, moduleName, 'imports'),
+          path.join(wt, moduleName, 'Workspace', 'imports'),
+          path.join(wt, 'modules', moduleName, 'imports'),
+          path.join(this.workspaceDir, projectId, 'root', 'imports'),
+          path.join(this.workspaceDir, projectId, 'imports')
         ];
 
         for (const importsDir of candidateImportsDirs) {
@@ -429,12 +433,19 @@ export class VHLWebUI {
             break;
           }
         }
-        console.log(`[VHLWebUI] fsMap:`, fsMap);
         res.status(200).send(fsMap);
       } catch (err: any) {
         console.error(`[VHLWebUI] Error preparing fsMap:`, err);
         res.status(500).send({ error: err.message });
       }
+    };
+
+    app.get('/api/projects/:projectId/modules/:moduleName/circuit', async (req, res) => {
+      await handleCircuitRequest(req.params.projectId, req.params.moduleName, res);
+    });
+
+    app.get(/^\/api\/projects\/(.+)\/modules\/([^\/]+)\/circuit$/, async (req, res) => {
+      await handleCircuitRequest(req.params[0], req.params[1], res);
     });
 
     app.get('/api/dashboard', async (req, res) => {
@@ -470,6 +481,15 @@ export class VHLWebUI {
             const nestedDb = path.join(projectPath, `${project.id}_root`, '.vhl', 'state.db');
             if (existsSync(nestedDb)) {
               dbPath = nestedDb;
+            } else {
+              const customEntries = await fs.readdir(projectPath, { withFileTypes: true }).catch(() => []);
+              const customRoot = customEntries.find(e => e.isDirectory() && e.name.endsWith('_root'));
+              if (customRoot) {
+                const customDb = path.join(projectPath, customRoot.name, '.vhl', 'state.db');
+                if (existsSync(customDb)) {
+                  dbPath = customDb;
+                }
+              }
             }
           }
 
@@ -538,7 +558,18 @@ export class VHLWebUI {
           );
         }
 
-        if (!cluster) {
+        // If not registered or not running, try resolving from worktrees and auto-attach
+        const currentWorktrees = getProjectState().worktrees || this.workspaceManager.worktrees || {};
+        const wtPath = cluster?.worktreePath || currentWorktrees[clusterId] || (clusterId === 'root' ? currentWorktrees['root'] : null);
+        if (wtPath && (!cluster || cluster.status !== 'running')) {
+          const active = await this.clusterSupervisor.getActiveMeshClusterInfo(wtPath);
+          if (active) {
+            await this.clusterSupervisor.startCluster(cluster?.clusterId || clusterId, wtPath, active.port);
+            cluster = this.clusterSupervisor.getCluster(clusterId) || cluster;
+          }
+        }
+
+        if (!cluster || cluster.status !== 'running') {
           return res.status(200).send({ messages: [] });
         }
 
@@ -546,29 +577,33 @@ export class VHLWebUI {
         const wsParam = cluster.worktreePath ? `&workspace_path=${encodeURIComponent(cluster.worktreePath)}` : '';
         const historyUrl = `${clusterUrl}/agent/conversations/history?agent_name=${encodeURIComponent(agentName)}${wsParam}`;
 
-        const response = await fetch(historyUrl);
-        if (!response.ok) {
+        try {
+          const response = await fetch(historyUrl, { signal: AbortSignal.timeout(2000) });
+          if (!response.ok) {
+            return res.status(200).send({ messages: [] });
+          }
+
+          const history = await response.json();
+          if (!Array.isArray(history)) {
+            return res.status(200).send({ messages: [] });
+          }
+
+          const messages = history.map((item: any, idx: number) => {
+            const textContent = item.text || (Array.isArray(item.thinking) && item.thinking.length > 0 ? item.thinking.join('\n\n') : '') || '';
+            return {
+              id: `msg-${idx}`,
+              sender: item.role === 'user' ? 'HIL' : agentName,
+              payload: { text: textContent },
+              timestamp: item.timestamp || new Date().toISOString()
+            };
+          });
+
+          return res.status(200).send({ messages });
+        } catch {
+          // Cluster offline or connection refused; cleanly return empty messages
           return res.status(200).send({ messages: [] });
         }
-
-        const history = await response.json();
-        if (!Array.isArray(history)) {
-          return res.status(200).send({ messages: [] });
-        }
-
-        const messages = history.map((item: any, idx: number) => {
-          const textContent = item.text || (Array.isArray(item.thinking) && item.thinking.length > 0 ? item.thinking.join('\n\n') : '') || '';
-          return {
-            id: `msg-${idx}`,
-            sender: item.role === 'user' ? 'HIL' : agentName,
-            payload: { text: textContent },
-            timestamp: item.timestamp || new Date().toISOString()
-          };
-        });
-
-        res.status(200).send({ messages });
       } catch (err: any) {
-        console.error(`[VHLWebUI] Error getting messages for ${req.params.agentId}:`, err);
         res.status(200).send({ messages: [] });
       }
     });
@@ -589,8 +624,20 @@ export class VHLWebUI {
           );
         }
 
+        // Auto-start or auto-attach if stopped or uninitialized
+        const currentWorktrees = getProjectState().worktrees || this.workspaceManager.worktrees || {};
+        const wtPath = cluster?.worktreePath || currentWorktrees[clusterId] || (clusterId === 'root' ? currentWorktrees['root'] : null);
+        if (wtPath && (!cluster || cluster.status !== 'running')) {
+          const instance = await this.clusterSupervisor.startCluster(cluster?.clusterId || clusterId, wtPath, cluster?.port);
+          cluster = this.clusterSupervisor.getCluster(clusterId) || instance;
+        }
+
         if (!cluster) {
           return res.status(404).send({ error: `Cluster not found for '${clusterId}'` });
+        }
+
+        if (cluster.status !== 'running') {
+          return res.status(503).send({ error: `MESH cluster '${clusterId}' is not running (status: ${cluster.status})` });
         }
 
         const messageText = req.body.text || req.body.message || '';
@@ -602,6 +649,7 @@ export class VHLWebUI {
         }
 
         const clusterUrl = cluster.url || `http://127.0.0.1:${cluster.port}`;
+        console.log(`[VHLWebUI] Forwarding message to MESH ${clusterUrl}/agent/message for agent '${agentName}' in cluster '${clusterId}'`);
         const forwardResp = await fetch(`${clusterUrl}/agent/message`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -618,6 +666,11 @@ export class VHLWebUI {
         }
 
         const forwardData = await forwardResp.json();
+        if (forwardData.error) {
+          console.error(`[VHLWebUI] MESH agent error for ${agentName}:`, forwardData.error);
+          return res.status(400).send({ error: `MESH agent error: ${forwardData.error}` });
+        }
+
         res.status(200).send({
           status: 'Message sent',
           message_id: forwardData.message_id || forwardData.id || `msg-${Date.now()}`
@@ -671,22 +724,31 @@ export class VHLWebUI {
     });
 
     app.post('/api/create-project', upload.single('file'), async (req, res) => {
-      const { project_name } = req.body;
+      const { project_name, git_url } = req.body;
       const filePath = req.file ? req.file.path : null;
 
-      if (!project_name) {
-        return res.status(400).send({ error: 'Missing project_name in request body' });
+      if (!project_name && !git_url) {
+        return res.status(400).send({ error: 'Missing project_name or git_url in request body' });
       }
 
-      console.log(`[VHLWebUI] Creating project ${project_name}, zip at ${filePath}`);
+      const targetProjectName = project_name || (git_url ? path.basename(git_url.replace(/\/+$/, ''), '.git') : 'vhl_project');
+
+      console.log(`[VHLWebUI] Creating/Cloning project ${targetProjectName} (git_url: ${git_url || 'none'}, zip: ${filePath || 'none'})`);
       try {
-        const projectRoot = await this.workspaceManager.createProject(project_name, filePath || undefined);
-        const info = await this.workspaceManager.getWorkspaceInfo(project_name);
+        let projectRoot: string;
+        if (git_url) {
+          projectRoot = await this.workspaceManager.cloneProject(git_url, targetProjectName);
+        } else {
+          projectRoot = await this.workspaceManager.createProject(targetProjectName, filePath || undefined);
+        }
+
+        const worktrees = await this.workspaceManager.setupWorktrees(targetProjectName);
+        const info = await this.workspaceManager.getWorkspaceInfo(targetProjectName);
 
         setProjectState({
           ...projectContext,
-          project_id: project_name,
-          project_name: project_name,
+          project_id: targetProjectName,
+          project_name: targetProjectName,
           project_root: projectRoot,
           project_root_dir: projectRoot,
           worktrees: info.worktrees,
@@ -698,13 +760,55 @@ export class VHLWebUI {
 
         res.status(200).send({
           status: 'Project created successfully',
-          project_id: project_name,
+          project_id: targetProjectName,
           project_root: projectRoot,
           zip_path: filePath
         });
       } catch (err: any) {
-        console.error(`[VHLWebUI] Error creating project ${project_name}:`, err);
+        console.error(`[VHLWebUI] Error creating project ${targetProjectName}:`, err);
         res.status(500).send({ error: `Failed to create project: ${err.message}` });
+      }
+    });
+
+    app.post('/api/clone-project', async (req, res) => {
+      const { git_url, project_name } = req.body;
+      if (!git_url) {
+        return res.status(400).send({ error: 'Missing git_url in request body' });
+      }
+
+      console.log(`[VHLWebUI] Cloning project from ${git_url} (name: ${project_name || 'auto'})`);
+      try {
+        const projectRoot = await this.workspaceManager.cloneProject(git_url, project_name);
+        const resolvedProjId = path.basename(projectRoot);
+        const worktrees = await this.workspaceManager.setupWorktrees(resolvedProjId);
+        const info = await this.workspaceManager.getWorkspaceInfo(resolvedProjId);
+
+        await this.clusterSupervisor.generateClusterRoster(resolvedProjId, projectRoot, worktrees);
+        const startedClusters = await this.clusterSupervisor.startAllClusters();
+
+        setProjectState({
+          ...projectContext,
+          project_id: resolvedProjId,
+          project_name: resolvedProjId,
+          project_root: projectRoot,
+          project_root_dir: projectRoot,
+          worktrees,
+          synthesis_status: {
+            is_synthesizable: true,
+            is_synthesis_completed: false
+          }
+        });
+
+        res.status(200).send({
+          status: 'Project cloned successfully',
+          project_id: resolvedProjId,
+          project_root: projectRoot,
+          workspace_info: info,
+          startedClusters
+        });
+      } catch (err: any) {
+        console.error(`[VHLWebUI] Error cloning project from ${git_url}:`, err);
+        res.status(500).send({ error: `Failed to clone project: ${err.message}` });
       }
     });
 
@@ -739,10 +843,11 @@ export class VHLWebUI {
         await this.clusterSupervisor.generateClusterRoster(project_id, projectRoot, worktrees);
         const startedClusters = await this.clusterSupervisor.startAllClusters();
 
+        const resolvedProjId = path.basename(projectPath);
         setProjectState({
           ...projectContext,
-          project_id,
-          project_name: project_id,
+          project_id: resolvedProjId,
+          project_name: resolvedProjId,
           project_root: projectRoot,
           project_root_dir: projectRoot,
           worktrees,
@@ -754,7 +859,7 @@ export class VHLWebUI {
 
         res.status(200).send({
           status: 'Project loaded successfully',
-          project_id,
+          project_id: resolvedProjId,
           project_root: projectRoot,
           workspace_info: info,
           startedClusters
@@ -765,8 +870,9 @@ export class VHLWebUI {
       }
     });
 
-    app.get('/api/clusters', (req, res) => {
-      res.status(200).send({ clusters: this.clusterSupervisor.getClusters() });
+    app.get('/api/clusters', async (req, res) => {
+      const clusters = await this.clusterSupervisor.refreshClusters();
+      res.status(200).send({ clusters });
     });
 
     app.post('/api/clusters/start-all', async (req, res) => {
@@ -781,7 +887,7 @@ export class VHLWebUI {
     app.post('/api/clusters/:id/start', async (req, res) => {
       const clusterId = (Array.isArray(req.params.id) ? req.params.id[0] : req.params.id) as string;
       const currentWorktrees = getProjectState().worktrees || {};
-      const worktreePath = currentWorktrees[clusterId] || (clusterId === 'root' ? getProjectState().project_root_dir : null);
+      const worktreePath = currentWorktrees[clusterId] || (clusterId === 'root' ? (currentWorktrees['root'] || (getProjectState().project_root_dir ? path.join(getProjectState().project_root_dir!, 'root') : null)) : null);
 
       if (!worktreePath) {
         return res.status(404).send({ error: `Cluster worktree not found for '${clusterId}'` });

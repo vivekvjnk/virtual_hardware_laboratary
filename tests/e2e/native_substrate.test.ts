@@ -53,9 +53,9 @@ describe('Phase 1: Native Substrate Consolidation End-to-End Test Suite', () => 
             expect(data.status).toBe('Project created successfully');
             expect(data.project_id).toBe(PROJECT_NAME);
 
-            // Verify alpha_proj/alpha_proj_root exists on disk
+            // Verify alpha_proj/root exists on disk
             const projectRoot = path.join(tempWorkspace, PROJECT_NAME);
-            const stableWorktree = path.join(projectRoot, `${PROJECT_NAME}_root`);
+            const stableWorktree = path.join(projectRoot, 'root');
             expect(existsSync(stableWorktree)).toBe(true);
 
             // Verify .vhl/state.db exists in project
@@ -106,7 +106,7 @@ describe('Phase 1: Native Substrate Consolidation End-to-End Test Suite', () => 
             expect(data.moduleId).toBe(MODULE_NAME);
 
             // Verify module workspace folder and AGENTS.md exist
-            const stableRoot = path.join(tempWorkspace, PROJECT_NAME, `${PROJECT_NAME}_root`);
+            const stableRoot = path.join(tempWorkspace, PROJECT_NAME, 'root');
             const workspaceDir = path.join(stableRoot, MODULE_NAME, 'Workspace');
             const agentsMdPath = path.join(workspaceDir, 'AGENTS.md');
             expect(existsSync(agentsMdPath)).toBe(true);
@@ -126,7 +126,7 @@ describe('Phase 1: Native Substrate Consolidation End-to-End Test Suite', () => 
             await db.close();
 
             // Verify Git worktree for power_module was created
-            const moduleWorktree = path.join(tempWorkspace, PROJECT_NAME, `${PROJECT_NAME}_${MODULE_NAME}`);
+            const moduleWorktree = path.join(tempWorkspace, PROJECT_NAME, MODULE_NAME);
             expect(existsSync(moduleWorktree)).toBe(true);
             expect(existsSync(path.join(moduleWorktree, '.git'))).toBe(true);
         });

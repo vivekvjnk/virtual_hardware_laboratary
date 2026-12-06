@@ -103,7 +103,7 @@ Returns immediately:
 ```
 
 ```bash
-# 2. Check live peer runtime status (powered by Pi get_state over RPC):
+# 2. Check live peer runtime status 
 .agents/skills/a2a-peer-dialing/tools/a2a_peer_call status --peer dev_agent
 ```
 Returns:
