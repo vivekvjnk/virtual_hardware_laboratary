@@ -63,7 +63,10 @@ export default function CircuitCanvas({
       try {
         setLoading(true);
         setError(null);
-        const response = await fetch(`/api/projects/${projectId}/modules/${moduleName}/circuit`);
+        const cleanProjectId = projectId.includes('/')
+          ? projectId.split('/').filter(Boolean).pop()!
+          : projectId;
+        const response = await fetch(`/api/projects/${encodeURIComponent(cleanProjectId)}/modules/${encodeURIComponent(moduleName)}/circuit`);
         if (!response.ok) {
           throw new Error(`Failed to fetch circuit: ${response.statusText}`);
         }
