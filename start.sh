@@ -3,7 +3,7 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-export VHL_WORKSPACE_DIR="${VHL_WORKSPACE_DIR:-${REPO_ROOT}/workspace}"
+export VHL_WORKSPACE_DIR="${VHL_WORKSPACE_DIR:-${HOME}/Documents/vhl-projects}"
 
 # Add local node_modules/.bin to PATH
 export PATH="${SCRIPT_DIR}/node_modules/.bin:$PATH"

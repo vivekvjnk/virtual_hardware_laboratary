@@ -56,11 +56,20 @@ export const IMPORTS_DIR = LOCAL_LIBRARY_DIR;
 export const TEMP_DIR = path.join(PROJECT_ROOT, ".tmp");
 
 /**
- * Workspace directory.
- * 
- * Default location for the workspace folder.
- * Defaults to the top-level repository workspace if present, falling back to local workspace.
- * This is easily configurable via environment variable.
+ * Canonical user workspace directory.
+ *
+ * Standardized to ~/Documents/vhl-projects (or ~/vhl-projects).
+ * Storing user projects inside the source code tree is an antipattern; user projects
+ * belong in the user document space, exactly like KiCad or Arduino.
  */
-const repoWorkspace = path.resolve(PROJECT_ROOT, "..", "workspace");
-export const WORKSPACE_DIR = process.env.VHL_WORKSPACE_DIR || (existsSync(repoWorkspace) ? repoWorkspace : path.join(PROJECT_ROOT, "workspace"));
+function resolveWorkspaceDir(): string {
+    if (process.env.VHL_WORKSPACE_DIR) {
+        return path.resolve(process.env.VHL_WORKSPACE_DIR);
+    }
+    const docsDir = path.join(os.homedir(), "Documents");
+    return existsSync(docsDir)
+        ? path.join(docsDir, "vhl-projects")
+        : path.join(os.homedir(), "vhl-projects");
+}
+
+export const WORKSPACE_DIR = resolveWorkspaceDir();
