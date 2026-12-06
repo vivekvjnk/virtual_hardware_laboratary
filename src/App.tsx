@@ -22,6 +22,48 @@ function App() {
   const [activeModuleName, setActiveModuleName] = useState<string | null>(null);
   const [showSidebar, setShowSidebar] = useState(true);
   const [showMissionFeed, setShowMissionFeed] = useState(true);
+  const [loadingProjectId, setLoadingProjectId] = useState<string | null>(null);
+
+  const handleLoadProject = async (projectId: string) => {
+    setLoadingProjectId(projectId);
+    try {
+      const res = await fetch('/api/load-project', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ project_id: projectId }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to load project');
+      }
+
+      console.log('Project loaded successfully:', data);
+      const cleanId = (data.project_id || projectId).includes('/')
+        ? (data.project_id || projectId).split('/').filter(Boolean).pop()!
+        : (data.project_id || projectId);
+      setActiveProjectId(cleanId);
+      setView('mission');
+
+      // Refresh dashboard data
+      fetchDashboardData().then((dash) => setDashboardData(dash)).catch(() => {});
+    } catch (err: any) {
+      console.error('Error loading project:', err);
+      alert(`Failed to load project '${projectId}': ${err.message}`);
+      throw err;
+    } finally {
+      setLoadingProjectId(null);
+    }
+  };
+
+  const handleProjectBootstrapped = (newProjectId: string) => {
+    const cleanId = newProjectId.includes('/')
+      ? newProjectId.split('/').filter(Boolean).pop()!
+      : newProjectId;
+    setActiveProjectId(cleanId);
+    setView('mission');
+    fetchDashboardData().then((dash) => setDashboardData(dash)).catch(() => {});
+  };
 
   useEffect(() => {
     fetchDashboardData()
@@ -33,7 +75,10 @@ function App() {
       .then(res => res.json())
       .then(state => {
         if (state && state.project_id) {
-          setActiveProjectId(state.project_id);
+          const cleanId = state.project_id.includes('/')
+            ? state.project_id.split('/').filter(Boolean).pop()!
+            : state.project_id;
+          setActiveProjectId(cleanId);
         }
       })
       .catch(err => console.error('Failed to fetch project state:', err));
@@ -77,35 +122,6 @@ function App() {
       }
     }
   }, [view]);
-
-  const uploadZip = async (projectName: string, file: File) => {
-    // Upload file and create project through the new backend endpoint
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('project_name', projectName);
-    
-    try {
-      const response = await fetch('/api/create-project', {
-        method: 'POST',
-        body: formData,
-      });
-      
-      if (!response.ok) {
-        throw new Error('Upload failed');
-      }
-      
-      const data = await response.json();
-      console.log('Upload successful', data);
-      
-      if (data.project_id) {
-        setActiveProjectId(data.project_id);
-        setView('mission');
-      }
-    } catch (error) {
-      console.error('Error uploading zip:', error);
-      alert('Failed to upload project ZIP');
-    }
-  };
 
   const isModuleDetail = view === 'module_detail';
   const isPresentation = view === 'presentation';
@@ -204,10 +220,11 @@ function App() {
               <TopActions 
                 actions={dashboardData.heroActions} 
                 isIdentified={isIdentified} 
-                onUpload={uploadZip} 
+                onProjectBootstrapped={handleProjectBootstrapped}
+                onSelectProject={handleLoadProject}
+                recentProjects={dashboardData.recentProjects}
                 projectId={activeProjectId}
                 onModuleCreated={() => {
-                  // Maybe refresh something or show a message
                   console.log('Module created successfully via TopActions');
                 }}
               />
@@ -222,16 +239,8 @@ function App() {
             {dashboardData ? (
               <RecentProjects 
                 projects={dashboardData.recentProjects} 
-                onSelect={(id) => {
-                  setActiveProjectId(id);
-                  setView('mission');
-                  // Notify runtime to load the project
-                  fetch('/api/load-project', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ project_id: id })
-                  }).catch(err => console.error('Failed to load project:', err));
-                }} 
+                onSelect={handleLoadProject}
+                loadingProjectId={loadingProjectId}
               />
             ) : (
               <div className="rounded-3xl border border-slate-800 bg-slate-900 p-10 text-center text-slate-400">

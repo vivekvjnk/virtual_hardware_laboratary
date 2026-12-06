@@ -21,6 +21,8 @@ export interface RecentProject {
   lastOpened: string
   progress: number
   status: string
+  isValid?: boolean
+  reason?: string
 }
 
 export interface TemplateCard {
