@@ -1,0 +1,51 @@
+syntax = "proto3";
+package vhl.core.v1;
+
+// Strict integer physical units for deterministic hardware validation.
+message VoltageMv {
+  int32 value = 1;
+}
+
+message CurrentMa {
+  int32 value = 1;
+}
+
+message CurrentUa {
+  int32 value = 1;
+}
+
+message PowerMw {
+  int32 value = 1;
+}
+
+message ResistanceUohm {
+  uint32 value = 1; // Micro-ohms for shunts (e.g. 1.0 mOhm = 1000 uOhm)
+}
+
+message ResistanceMohm {
+  uint32 value = 1;
+}
+
+message ResistanceOhm {
+  uint32 value = 1;
+}
+
+message CapacitancePf {
+  uint32 value = 1;
+}
+
+message FrequencyHz {
+  uint64 value = 1;
+}
+
+message TimeUs {
+  uint32 value = 1;
+}
+
+message DistanceUm {
+  uint32 value = 1; // Micrometers for creepage, clearance, trace length (e.g. 9.1mm = 9100 um)
+}
+
+message TemperatureC {
+  int32 value = 1;
+}

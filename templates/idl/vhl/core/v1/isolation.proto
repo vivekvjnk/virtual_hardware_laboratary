@@ -1,0 +1,30 @@
+syntax = "proto3";
+package vhl.core.v1;
+
+import "vhl/core/v1/units.proto";
+
+enum IsolationTechnology {
+  ISOLATION_NONE = 0;
+  ISOLATION_OPTICAL = 1;        // Optocouplers
+  ISOLATION_CAPACITIVE = 2;     // Digital isolators / capacitors
+  ISOLATION_MAGNETIC = 3;       // Transformers / Hall effect
+  ISOLATION_AIR_GAP = 4;        // Relays / physical gap
+  ISOLATION_NON_ISOLATED = 5;   // Common reference or buck topology
+}
+
+message DomainDefinition {
+  string domain_id = 1;              // e.g. "HV_BAT_MINUS", "LV_CHASSIS"
+  string description = 2;
+  string reference_ground_port = 3;  // Port ID that defines 0V reference
+}
+
+message IsolationBarrierRule {
+  string barrier_id = 1;             // e.g. "BARRIER_HV_TO_LV"
+  string domain_a = 2;
+  string domain_b = 3;
+  IsolationTechnology technology = 4;
+  VoltageMv withstand_voltage = 5;    // e.g. 1000V DC continuous
+  DistanceUm min_creepage = 6;        // e.g. 9100 um
+  DistanceUm min_clearance = 7;
+  string notes = 8;
+}

@@ -7,6 +7,7 @@
     "ASSEMBLY_ARCHITECTURE",
     "SCUD_GENERATION",
     "INTER_MODULE_COORDINATION",
+    "SYSTEM_BINDING_VERIFICATION",
     "A2A_PEER_CALL"
   ],
   "accepted_message_types": [
@@ -19,6 +20,7 @@
   "thinking": "medium",
   "skills": [
     "vhl-workspace-ops",
+    "vhl-hardware-idl",
     "a2a-peer-dialing"
   ],
   "settlement_timeout": 3600,

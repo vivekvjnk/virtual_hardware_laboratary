@@ -7,7 +7,8 @@
     "tsci-component-resolver",
     "tscircuit-circuit-designer",
     "vhl-circuit-evaluator",
-    "vhl-workspace-ops"
+    "vhl-workspace-ops",
+    "vhl-hardware-idl"
   ],
   "placementEcps": [
     "circuit-json-analysis",
@@ -21,6 +22,7 @@
     "a2a-peer-dialing",
     "vhl-circuit-evaluator",
     "vhl-component-resolver",
-    "vhl-workspace-ops"
+    "vhl-workspace-ops",
+    "vhl-hardware-idl"
   ]
 }

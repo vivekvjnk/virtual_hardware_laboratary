@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""
+vhl_idl_verify - Deterministic Verification Gate for VHL Hardware Contracts and System Bindings.
+"""
+
+import sys
+import os
+import argparse
+from pathlib import Path
+
+# Add the template/idl directory to python path for protobuf imports
+SCRIPT_DIR = Path(__file__).resolve().parent
+
+# Auto-discover VHL IDL root
+candidate_paths = [
+    os.environ.get("VHL_IDL_PATH"),
+    SCRIPT_DIR.parent.parent.parent / "idl",
+    Path("/home/vivekv/Documents/Virtual-Hardware-Laboratory/vhl_backend/templates/idl"),
+    Path.cwd() / "idl",
+    Path.cwd().parent / "idl",
+]
+for p in candidate_paths:
+    if p and Path(p).exists() and (Path(p) / "vhl").exists():
+        if str(Path(p)) not in sys.path:
+            sys.path.insert(0, str(Path(p)))
+        break
+
+try:
+    from google.protobuf import text_format
+    from vhl.core.v1 import (
+        units_pb2,
+        envelope_pb2,
+        port_pb2,
+        isolation_pb2,
+        module_contract_pb2,
+        system_binding_pb2,
+    )
+except ImportError as e:
+    sys.stderr.write(f"Error importing VHL Protobuf schemas: {e}\n")
+    sys.exit(1)
+
+
+class Colors:
+    HEADER = '\033[95m'
+    BLUE = '\033[94m'
+    CYAN = '\033[96m'
+    GREEN = '\033[92m'
+    YELLOW = '\033[93m'
+    RED = '\033[91m'
+    ENDC = '\033[0m'
+    BOLD = '\033[1m'
+
+
+def verify_module_contract(contract_path: Path):
+    print(f"\n{Colors.BOLD}--- Verifying Module Contract: {contract_path.name} ---{Colors.ENDC}")
+    try:
+        with open(contract_path, "r", encoding="utf-8") as f:
+            content = f.read()
+    except Exception as e:
+        print(f"{Colors.RED}[FAIL] Could not read file: {e}{Colors.ENDC}")
+        return False
+
+    contract = module_contract_pb2.ModuleContract()
+    try:
+        text_format.Parse(content, contract)
+    except Exception as e:
+        print(f"{Colors.RED}[FAIL] Protobuf syntax / parsing error:\n{e}{Colors.ENDC}")
+        return False
+
+    errors = []
+    warnings = []
+
+    print(f"Module Name: {Colors.CYAN}{contract.module_name}{Colors.ENDC} (v{contract.version})")
+    print(f"Primary IC:  {contract.primary_ic}")
+
+    # Check internal domains
+    domain_ids = {d.domain_id for d in contract.internal_domains}
+    if not domain_ids:
+        warnings.append("No internal ground domains explicitly defined.")
+
+    # Check ports
+    port_ids = set()
+    port_names = set()
+    for port in contract.ports:
+        if not port.port_id:
+            errors.append(f"Port with name '{port.name}' is missing port_id.")
+        elif port.port_id in port_ids:
+            errors.append(f"Duplicate port_id: {port.port_id}")
+        else:
+            port_ids.add(port.port_id)
+
+        if not port.name:
+            errors.append(f"Port with ID '{port.port_id}' is missing name.")
+        elif port.name in port_names:
+            errors.append(f"Duplicate port name: {port.name}")
+        else:
+            port_names.add(port.name)
+
+        if port.domain_id and domain_ids and port.domain_id not in domain_ids:
+            errors.append(f"Port '{port.name}' references undefined domain_id: '{port.domain_id}'")
+
+        if port.nature == port_pb2.SIGNAL_NATURE_POWER:
+            if not port.voltage.nom.value and not port.voltage.max.value:
+                warnings.append(f"Power port '{port.name}' has no nominal or max voltage specified.")
+
+    print(f"Discovered {len(contract.ports)} ports across {len(domain_ids)} ground domain(s).")
+
+    for w in warnings:
+        print(f"{Colors.YELLOW}[WARN] {w}{Colors.ENDC}")
+    for e in errors:
+        print(f"{Colors.RED}[ERROR] {e}{Colors.ENDC}")
+
+    if errors:
+        print(f"{Colors.RED}[RESULT] Contract verification FAILED with {len(errors)} error(s).{Colors.ENDC}\n")
+        return False
+    else:
+        print(f"{Colors.GREEN}[RESULT] Contract verification PASSED.{Colors.ENDC}\n")
+        return True
+
+
+def verify_system_binding(binding_path: Path):
+    print(f"\n{Colors.BOLD}================================================================={Colors.ENDC}")
+    print(f"{Colors.BOLD}         VHL IDL SYSTEM BINDING VERIFICATION GATE                {Colors.ENDC}")
+    print(f"{Colors.BOLD}================================================================={Colors.ENDC}")
+    print(f"Binding File: {Colors.CYAN}{binding_path.resolve()}{Colors.ENDC}")
+
+    try:
+        with open(binding_path, "r", encoding="utf-8") as f:
+            content = f.read()
+    except Exception as e:
+        print(f"{Colors.RED}[FAIL] Could not read binding file: {e}{Colors.ENDC}")
+        return False
+
+    binding = system_binding_pb2.SystemBinding()
+    try:
+        text_format.Parse(content, binding)
+    except Exception as e:
+        print(f"{Colors.RED}[FAIL] Protobuf syntax / parsing error in binding:\n{e}{Colors.ENDC}")
+        return False
+
+    print(f"System ID:        {Colors.BOLD}{binding.system_id}{Colors.ENDC} (v{binding.version})")
+    print(f"Target Assembly:  {binding.target_assembly}")
+    print(f"Instantiated:     {len(binding.instances)} submodules")
+    print(f"Logical Nets:     {len(binding.nets)} nets")
+    print(f"Isolation Rules:  {len(binding.isolation_barriers)} barrier rules")
+
+    base_dir = binding_path.parent
+    contracts = {}
+    errors = []
+    warnings = []
+
+    # 1. Load all instantiated module contracts
+    for inst in binding.instances:
+        contract_file = base_dir / inst.contract_file
+        if not contract_file.exists():
+            errors.append(f"Instance '{inst.instance_id}' contract file not found: {contract_file}")
+            continue
+
+        try:
+            with open(contract_file, "r", encoding="utf-8") as cf:
+                m_content = cf.read()
+            m_contract = module_contract_pb2.ModuleContract()
+            text_format.Parse(m_content, m_contract)
+            contracts[inst.instance_id] = m_contract
+            print(f"  Loaded instance [{Colors.CYAN}{inst.instance_id}{Colors.ENDC}] -> {m_contract.module_name}")
+        except Exception as e:
+            errors.append(f"Failed parsing contract for '{inst.instance_id}': {e}")
+
+    if errors:
+        for e in errors:
+            print(f"{Colors.RED}[ERROR] {e}{Colors.ENDC}")
+        return False
+
+    # Build port lookup: (instance_id, port_name) -> AbstractPort
+    port_lookup = {}
+    port_connection_count = {}
+    for inst_id, m_contract in contracts.items():
+        for p in m_contract.ports:
+            key = (inst_id, p.name)
+            port_lookup[key] = p
+            port_connection_count[key] = 0
+
+    # Build isolation lookup: (domain_a, domain_b) -> IsolationBarrierRule
+    barriers = {}
+    for b in binding.isolation_barriers:
+        barriers[(b.domain_a, b.domain_b)] = b
+        barriers[(b.domain_b, b.domain_a)] = b
+
+    print(f"\n{Colors.BOLD}--- Gate 1: Net Wiring & Port Resolution ---{Colors.ENDC}")
+    for net in binding.nets:
+        # Check driver
+        driver_port = None
+        if net.driver.instance_id != "EXTERNAL":
+            drv_key = (net.driver.instance_id, net.driver.port_name)
+            if drv_key not in port_lookup:
+                errors.append(f"Net '{net.net_name}': Driver port '{drv_key[0]}.{drv_key[1]}' does not exist.")
+            else:
+                driver_port = port_lookup[drv_key]
+                port_connection_count[drv_key] += 1
+                if driver_port.direction not in [port_pb2.PORT_DIR_OUTPUT, port_pb2.PORT_DIR_BIDIRECTIONAL, port_pb2.PORT_DIR_PASSIVE]:
+                    warnings.append(f"Net '{net.net_name}': Driver port '{drv_key[0]}.{drv_key[1]}' is declared with direction {port_pb2.PortDirection.Name(driver_port.direction)}.")
+
+        # Check sinks
+        sink_ports = []
+        for sink in net.sinks:
+            if sink.instance_id != "EXTERNAL":
+                sink_key = (sink.instance_id, sink.port_name)
+                if sink_key not in port_lookup:
+                    errors.append(f"Net '{net.net_name}': Sink port '{sink_key[0]}.{sink_key[1]}' does not exist.")
+                else:
+                    sink_p = port_lookup[sink_key]
+                    sink_ports.append(sink_p)
+                    port_connection_count[sink_key] += 1
+
+    print(f"\n{Colors.BOLD}--- Gate 2: Electrical Envelope & Power Compatibility ---{Colors.ENDC}")
+    power_nets_checked = 0
+    for net in binding.nets:
+        if net.driver.instance_id == "EXTERNAL":
+            continue
+        drv_key = (net.driver.instance_id, net.driver.port_name)
+        if drv_key not in port_lookup:
+            continue
+        drv_port = port_lookup[drv_key]
+
+        if drv_port.nature == port_pb2.SIGNAL_NATURE_POWER:
+            power_nets_checked += 1
+            drv_vnom = drv_port.voltage.nom.value
+            drv_imax = drv_port.current.continuous_max.value or drv_port.current.quiescent_typ.value
+            total_sink_imax = 0
+
+            for sink in net.sinks:
+                if sink.instance_id == "EXTERNAL":
+                    continue
+                snk_key = (sink.instance_id, sink.port_name)
+                if snk_key not in port_lookup:
+                    continue
+                snk_port = port_lookup[snk_key]
+
+                # Voltage compatibility check
+                snk_vmin = snk_port.voltage.min.value
+                snk_vmax = snk_port.voltage.max.value
+                if drv_vnom and (snk_vmin or snk_vmax):
+                    if snk_vmin and drv_vnom < snk_vmin:
+                        errors.append(f"Electrical Violation on Net '{net.net_name}': Driver '{drv_key[0]}.{drv_key[1]}' delivers {drv_vnom}mV, below sink '{snk_key[0]}.{snk_key[1]}' min requirement ({snk_vmin}mV).")
+                    if snk_vmax and drv_vnom > snk_vmax:
+                        errors.append(f"Electrical Violation on Net '{net.net_name}': Driver '{drv_key[0]}.{drv_key[1]}' delivers {drv_vnom}mV, exceeding sink '{snk_key[0]}.{snk_key[1]}' max limit ({snk_vmax}mV).")
+
+                # Accumulate sink current
+                snk_i = snk_port.current.continuous_max.value or snk_port.current.quiescent_typ.value
+                total_sink_imax += snk_i
+
+            # Check power budget
+            if drv_imax and total_sink_imax > 0:
+                if total_sink_imax > drv_imax:
+                    errors.append(f"Power Budget Exceeded on Net '{net.net_name}': Total sink load ({total_sink_imax}mA) exceeds driver '{drv_key[0]}.{drv_key[1]}' capacity ({drv_imax}mA).")
+                else:
+                    margin = drv_imax - total_sink_imax
+                    print(f"  [PASS] Power Rail '{net.net_name}': Supply {drv_imax}mA | Load {total_sink_imax}mA | Headroom {margin}mA (+{round(margin/drv_imax*100, 1)}%)")
+
+    print(f"\n{Colors.BOLD}--- Gate 3: Ground Domains & Galvanic Isolation ---{Colors.ENDC}")
+    for net in binding.nets:
+        endpoints = []
+        if net.driver.instance_id != "EXTERNAL":
+            k = (net.driver.instance_id, net.driver.port_name)
+            if k in port_lookup:
+                endpoints.append((k, port_lookup[k]))
+        for s in net.sinks:
+            if s.instance_id != "EXTERNAL":
+                k = (s.instance_id, s.port_name)
+                if k in port_lookup:
+                    endpoints.append((k, port_lookup[k]))
+
+        # Group endpoints by domain_id
+        domains_on_net = {p.domain_id for _, p in endpoints if p.domain_id}
+        if len(domains_on_net) > 1:
+            # Net spans across multiple domains!
+            domain_list = list(domains_on_net)
+            d1, d2 = domain_list[0], domain_list[1]
+            barrier = barriers.get((d1, d2))
+            if not barrier:
+                errors.append(f"GALVANIC ISOLATION BREACH on Net '{net.net_name}': Net directly bridges domain '{d1}' and '{d2}' without an approved IsolationBarrierRule!")
+            else:
+                print(f"  [ISOLATED CROSSING] Net '{net.net_name}' safely traverses '{d1}' <-> '{d2}' via {isolation_pb2.IsolationTechnology.Name(barrier.technology)} ({barrier.withstand_voltage.value}mV rating).")
+
+    print(f"\n{Colors.BOLD}--- Gate 4: Completeness Check ---{Colors.ENDC}")
+    unconnected_inputs = []
+    for key, port in port_lookup.items():
+        if port.direction == port_pb2.PORT_DIR_INPUT and port_connection_count[key] == 0:
+            unconnected_inputs.append(f"{key[0]}.{key[1]}")
+
+    if unconnected_inputs:
+        for u in unconnected_inputs:
+            errors.append(f"Dangling input port: '{u}' is an input but has no driver or binding connection.")
+
+    # Summary
+    print(f"\n{Colors.BOLD}================================================================={Colors.ENDC}")
+    for w in warnings:
+        print(f"{Colors.YELLOW}[WARN] {w}{Colors.ENDC}")
+    for e in errors:
+        print(f"{Colors.RED}[ERROR] {e}{Colors.ENDC}")
+
+    if errors:
+        print(f"{Colors.RED}{Colors.BOLD}SYSTEM BINDING VERIFICATION FAILED: {len(errors)} error(s), {len(warnings)} warning(s).{Colors.ENDC}")
+        return False
+    else:
+        print(f"{Colors.GREEN}{Colors.BOLD}SYSTEM BINDING VERIFICATION PASSED: All electrical, domain, and connectivity gates CLEARED.{Colors.ENDC}")
+        return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description="VHL Deterministic IDL Verifier")
+    parser.add_argument("target", help="Path to .contract.pbtxt or .binding.pbtxt file")
+    args = parser.parse_args()
+
+    target_path = Path(args.target)
+    if not target_path.exists():
+        sys.stderr.write(f"File not found: {target_path}\n")
+        sys.exit(1)
+
+    if target_path.name.endswith(".contract.pbtxt") or "contract" in target_path.name:
+        ok = verify_module_contract(target_path)
+    elif target_path.name.endswith(".binding.pbtxt") or "binding" in target_path.name:
+        ok = verify_system_binding(target_path)
+    else:
+        # Try both or inspect content
+        with open(target_path, "r", encoding="utf-8") as f:
+            first_lines = f.read(200)
+        if "target_assembly:" in first_lines or "system_id:" in first_lines:
+            ok = verify_system_binding(target_path)
+        else:
+            ok = verify_module_contract(target_path)
+
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()

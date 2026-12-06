@@ -1,0 +1,25 @@
+syntax = "proto3";
+package vhl.core.v1;
+
+import "vhl/core/v1/units.proto";
+
+message VoltageEnvelope {
+  VoltageMv min = 1;
+  VoltageMv nom = 2;
+  VoltageMv max = 3;
+  VoltageMv ripple_max = 4;
+}
+
+message CurrentEnvelope {
+  CurrentMa quiescent_typ = 1;
+  CurrentMa continuous_max = 2;
+  CurrentMa peak_max = 3;
+  TimeUs peak_duration = 4;
+}
+
+message ThermalEnvelope {
+  TemperatureC operating_min = 1;
+  TemperatureC operating_max = 2;
+  PowerMw dissipation_typ = 3;
+  PowerMw dissipation_max = 4;
+}

@@ -1,0 +1,47 @@
+syntax = "proto3";
+package vhl.core.v1;
+
+import "vhl/core/v1/units.proto";
+import "vhl/core/v1/envelope.proto";
+
+enum PortDirection {
+  PORT_DIR_UNSPECIFIED = 0;
+  PORT_DIR_INPUT = 1;
+  PORT_DIR_OUTPUT = 2;
+  PORT_DIR_BIDIRECTIONAL = 3;
+  PORT_DIR_PASSIVE = 4; // Grounds, Kelvin sense return, Shield
+}
+
+enum SignalNature {
+  SIGNAL_NATURE_UNSPECIFIED = 0;
+  SIGNAL_NATURE_POWER = 1;
+  SIGNAL_NATURE_GROUND = 2;
+  SIGNAL_NATURE_ANALOG_SINGLE_ENDED = 3;
+  SIGNAL_NATURE_ANALOG_DIFFERENTIAL = 4;
+  SIGNAL_NATURE_KELVIN_SENSE = 5;
+  SIGNAL_NATURE_DIGITAL_DISCRETE = 6;
+  SIGNAL_NATURE_BUS_SERIAL = 7;
+  SIGNAL_NATURE_CLOCK_SYNC = 8;
+  SIGNAL_NATURE_DIFF_COMM_DAISY_CHAIN = 9;
+}
+
+message DigitalLogicSpec {
+  VoltageMv v_high_min = 1;
+  VoltageMv v_low_max = 2;
+  bool is_open_drain = 3;
+  bool active_low = 4;
+  FrequencyHz max_toggle_rate = 5;
+}
+
+message AbstractPort {
+  string port_id = 1;              // e.g. "P1.1"
+  string name = 2;                 // e.g. "SRP", "BAT_NEG", "VDD_3V3"
+  PortDirection direction = 3;
+  SignalNature nature = 4;
+  string domain_id = 5;            // ID of ground domain this port is referenced to
+  
+  VoltageEnvelope voltage = 6;
+  CurrentEnvelope current = 7;
+  DigitalLogicSpec digital_spec = 8;
+  string description = 9;
+}

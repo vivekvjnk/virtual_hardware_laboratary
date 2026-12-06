@@ -8,6 +8,7 @@
     "SCUD_REFINEMENT",
     "SCHEMATIC_ANALYSIS",
     "CLUSTER_ORCHESTRATION",
+    "HARDWARE_IDL_AUTHORING",
     "A2A_PEER_CALL"
   ],
   "accepted_message_types": [
@@ -22,6 +23,7 @@
     "module-synthesis-workflow",
     "schematic-asset-analyst",
     "vhl-workspace-ops",
+    "vhl-hardware-idl",
     "a2a-peer-dialing"
   ],
   "settlement_timeout": 3600,

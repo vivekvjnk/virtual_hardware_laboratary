@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""
+vhl_idl_export_doc - Compiles VHL Protobuf Contracts/Bindings into Standardized Markdown Boundary Documents.
+Guarantees zero-drift between executable machine contracts and human documentation.
+"""
+
+import sys
+import os
+import argparse
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+
+# Auto-discover VHL IDL root
+candidate_paths = [
+    os.environ.get("VHL_IDL_PATH"),
+    SCRIPT_DIR.parent.parent.parent / "idl",
+    Path("/home/vivekv/Documents/Virtual-Hardware-Laboratory/vhl_backend/templates/idl"),
+    Path.cwd() / "idl",
+    Path.cwd().parent / "idl",
+]
+for p in candidate_paths:
+    if p and Path(p).exists() and (Path(p) / "vhl").exists():
+        if str(Path(p)) not in sys.path:
+            sys.path.insert(0, str(Path(p)))
+        break
+
+try:
+    from google.protobuf import text_format
+    from vhl.core.v1 import (
+        units_pb2,
+        envelope_pb2,
+        port_pb2,
+        isolation_pb2,
+        module_contract_pb2,
+        system_binding_pb2,
+    )
+except ImportError as e:
+    sys.stderr.write(f"Error importing VHL Protobuf schemas: {e}\n")
+    sys.exit(1)
+
+
+def format_voltage(v):
+    if v.nom.value:
+        return f"{v.nom.value/1000.0}V nom ({v.min.value/1000.0}V - {v.max.value/1000.0}V)"
+    elif v.max.value:
+        return f"{v.min.value/1000.0}V - {v.max.value/1000.0}V"
+    return "N/A"
+
+
+def format_current(c):
+    if c.continuous_max.value:
+        return f"{c.continuous_max.value} mA max"
+    elif c.quiescent_typ.value:
+        return f"{c.quiescent_typ.value} mA typ"
+    return "TBD"
+
+
+def export_contract_markdown(contract: module_contract_pb2.ModuleContract) -> str:
+    lines = []
+    lines.append(f"# Module Boundary: {contract.module_name}")
+    lines.append("")
+    lines.append(f"> **System:** VHL Compiled Contract  ")
+    lines.append(f"> **Document Version:** {contract.version}  ")
+    lines.append(f"> **Primary Component(s):** {contract.primary_ic}  ")
+    lines.append("")
+    lines.append("---")
+    lines.append("")
+    lines.append("## 1. Identity")
+    lines.append("")
+    lines.append("| Field | Value |")
+    lines.append("|:---|:---|")
+    lines.append(f"| **Module Name** | `{contract.module_name}` |")
+    lines.append(f"| **Role / Description** | {contract.description} |")
+    lines.append(f"| **Primary Component(s)** | {contract.primary_ic} |")
+    lines.append("")
+    lines.append("---")
+    lines.append("")
+    lines.append("## 2. Port Definitions & Electrical Envelope")
+    lines.append("")
+    lines.append("| Port ID | Name | Direction | Nature | Domain Ref | Voltage Envelope | Current Rating | Description |")
+    lines.append("|:---|:---|:---|:---|:---|:---|:---|:---|")
+    for p in contract.ports:
+        direction_name = port_pb2.PortDirection.Name(p.direction).replace("PORT_DIR_", "")
+        nature_name = port_pb2.SignalNature.Name(p.nature).replace("SIGNAL_NATURE_", "")
+        v_str = format_voltage(p.voltage)
+        i_str = format_current(p.current)
+        lines.append(f"| **{p.port_id}** | `{p.name}` | {direction_name} | {nature_name} | `{p.domain_id}` | {v_str} | {i_str} | {p.description} |")
+
+    lines.append("")
+    lines.append("---")
+    lines.append("")
+    lines.append("## 3. Ground Domains & Isolation References")
+    lines.append("")
+    lines.append("| Domain ID | Description | 0V Reference Port |")
+    lines.append("|:---|:---|:---|")
+    for d in contract.internal_domains:
+        lines.append(f"| `{d.domain_id}` | {d.description} | `{d.reference_ground_port}` |")
+
+    lines.append("")
+    lines.append("---")
+    lines.append("")
+    lines.append("## 4. Operational Contracts & Lifecycle")
+    lines.append("")
+    for c in contract.lifecycle_contracts:
+        lines.append(f"### {c.state_name}")
+        if c.preconditions:
+            lines.append("- **Preconditions:**")
+            for pre in c.preconditions:
+                lines.append(f"  - {pre}")
+        if c.guarantees:
+            lines.append("- **Guarantees:**")
+            for g in c.guarantees:
+                lines.append(f"  - {g}")
+        if c.safe_state_actions:
+            lines.append("- **Safe State Fallback:**")
+            for act in c.safe_state_actions:
+                lines.append(f"  - {act}")
+        lines.append("")
+
+    if contract.open_items:
+        lines.append("---")
+        lines.append("")
+        lines.append("## 5. Open Items")
+        lines.append("")
+        for item in contract.open_items:
+            lines.append(f"- [ ] {item}")
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Export VHL Protobuf Contract to Markdown")
+    parser.add_argument("contract_pbtxt", help="Path to .contract.pbtxt")
+    parser.add_argument("-o", "--output", help="Path to output markdown file (stdout if omitted)")
+    args = parser.parse_args()
+
+    in_path = Path(args.contract_pbtxt)
+    with open(in_path, "r", encoding="utf-8") as f:
+        content = f.read()
+
+    contract = module_contract_pb2.ModuleContract()
+    text_format.Parse(content, contract)
+    md = export_contract_markdown(contract)
+
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as f:
+            f.write(md)
+        print(f"Successfully generated boundary document: {args.output}")
+    else:
+        print(md)
+
+
+if __name__ == "__main__":
+    main()

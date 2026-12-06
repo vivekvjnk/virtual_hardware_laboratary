@@ -1,0 +1,46 @@
+syntax = "proto3";
+package vhl.core.v1;
+
+import "vhl/core/v1/units.proto";
+import "vhl/core/v1/isolation.proto";
+
+message ModuleInstance {
+  string instance_id = 1;             // e.g. "swc", "cs", "mcu"
+  string module_name = 2;             // e.g. "switching-circuit"
+  string contract_file = 3;           // Path to .contract.pbtxt
+}
+
+message PortEndpoint {
+  string instance_id = 1;             // e.g. "swc" (or "EXTERNAL" for system boundary)
+  string port_name = 2;               // e.g. "SRP"
+}
+
+enum InterconnectTopology {
+  INTERCONNECT_POINT_TO_POINT = 0;
+  INTERCONNECT_KELVIN_PAIR = 1;
+  INTERCONNECT_DIFFERENTIAL_PAIR = 2;
+  INTERCONNECT_POWER_BUS = 3;
+  INTERCONNECT_DAISY_CHAIN = 4;
+}
+
+message LogicalNet {
+  string net_name = 1;                // e.g. "CURRENT_SENSE_SRP"
+  InterconnectTopology topology = 2;
+  PortEndpoint driver = 3;            // Primary driver / output port
+  repeated PortEndpoint sinks = 4;    // Receiving / sink ports
+  
+  DistanceUm max_trace_length = 5;
+  ResistanceUohm max_loop_resistance = 6;
+  string notes = 7;
+}
+
+message SystemBinding {
+  string system_id = 1;               // e.g. "stackable-bms"
+  string version = 2;                 // e.g. "1.0.0"
+  string target_assembly = 3;         // e.g. "power-circuit" or "top-level"
+  
+  repeated DomainDefinition system_domains = 4;
+  repeated IsolationBarrierRule isolation_barriers = 5;
+  repeated ModuleInstance instances = 6;
+  repeated LogicalNet nets = 7;
+}

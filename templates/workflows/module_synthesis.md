@@ -21,8 +21,9 @@
 - **Definition of Done**:
   1. `{{moduleName}}.scud` exists under `{{moduleName}}/Workspace/` with all 5 mandatory sections.
   2. All external boundary ports and power domains are explicitly mapped.
-  3. No dangling or unresolved uncertainties remain in Section 5 (or escalated to HIL).
-  4. Literal string `IN_PROGRESS` is removed from the file.
+  3. Hardware IDL contract authored and verified via `vhl_idl_verify {{moduleName}}.contract.pbtxt`.
+  4. No dangling or unresolved uncertainties remain in Section 5 (or escalated to HIL).
+  5. Literal string `IN_PROGRESS` is removed from the file.
 
 ### Stage 2: Component & Footprint Resolution
 - **Assigned Peer**: `librarian`

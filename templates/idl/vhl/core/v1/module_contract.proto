@@ -1,0 +1,27 @@
+syntax = "proto3";
+package vhl.core.v1;
+
+import "vhl/core/v1/envelope.proto";
+import "vhl/core/v1/port.proto";
+import "vhl/core/v1/isolation.proto";
+
+message StateContract {
+  string state_name = 1;              // "INITIALIZATION", "STEADY_STATE", "FAULT"
+  repeated string preconditions = 2;
+  repeated string guarantees = 3;
+  repeated string safe_state_actions = 4;
+}
+
+message ModuleContract {
+  string module_name = 1;             // e.g. "switching-circuit"
+  string version = 2;                 // e.g. "1.0.0"
+  string primary_ic = 3;              // e.g. "CRSS042N10N / TLP250"
+  string description = 4;
+  
+  repeated DomainDefinition internal_domains = 5;
+  repeated AbstractPort ports = 6;
+  
+  ThermalEnvelope thermal = 7;
+  repeated StateContract lifecycle_contracts = 8;
+  repeated string open_items = 9;
+}
