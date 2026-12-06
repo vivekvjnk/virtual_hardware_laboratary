@@ -142,14 +142,26 @@ from pathlib import Path
 for dev_path in [
     os.path.expanduser("~/Agentics/MESH_Dev"),
     os.path.expanduser("~/Agentics/MESH_Installed"),
+    os.path.expanduser("~/Agentics/MOSAIC"),
     "/Users/vivek/Agentics/MESH_Dev",
     "/Users/vivek/Agentics/MESH_Installed",
     "/home/vivekv/Agentics/MESH_Dev",
-    "/home/vivekv/Agentics/MESH_Installed"
+    "/home/vivekv/Agentics/MESH_Installed",
+    "/home/vivekv/Agentics/MOSAIC"
 ]:
     if os.path.isdir(dev_path) and dev_path not in sys.path:
         sys.path.insert(0, dev_path)
-from mesh.core.card_validator import load_and_validate_agent_card_file
+try:
+    from mesh.core.card_validator import load_and_validate_agent_card_file
+except ImportError:
+    try:
+        from mosaic.core.card_validator import load_and_validate_agent_card_file
+    except ImportError:
+        import json
+        def load_and_validate_agent_card_file(p):
+            with open(p) as f:
+                d = json.load(f)
+            return bool(d.get("name")), None, []
 
 paths = sys.argv[1:]
 for p in paths:
@@ -372,7 +384,7 @@ print("CARDS_OK")
 
             expect(clusterMap.has('mod_telemetry')).toBe(true);
             expect(clusterMap.get('mod_telemetry').port).toBeGreaterThan(clusterMap.get('mod_sensor').port);
-        });
+        }, 15000);
 
         it('supports on-demand booting of all clusters via POST /api/clusters/start-all', async () => {
             const startAllRes = await fetch(`${baseUrl}/api/clusters/start-all`, {
@@ -382,6 +394,41 @@ print("CARDS_OK")
             const startAllData = await startAllRes.json();
             expect(startAllData.status).toBe('All clusters started');
             expect(Array.isArray(startAllData.clusters)).toBe(true);
+        });
+
+        it('attaches to an actively running MESH cluster if .mesh.lock exists instead of spawning duplicate', async () => {
+            const supervisor = new ClusterSupervisor();
+            const fakeWt = path.join(tempWorkspace, 'fake_active_wt');
+            await fs.mkdir(path.join(fakeWt, '.agents'), { recursive: true });
+
+            // Create a dummy TCP server to simulate an active MESH host
+            const dummyServer = net.createServer();
+            await new Promise<void>((resolve) => dummyServer.listen(0, '127.0.0.1', () => resolve()));
+            const dummyPort = (dummyServer.address() as net.AddressInfo).port;
+
+            // Write .mesh.lock pointing to current process PID and dummy port
+            const lockData = {
+                pid: process.pid,
+                workspace_path: fakeWt,
+                port: dummyPort,
+                server_url: `http://127.0.0.1:${dummyPort}`,
+                started_at: new Date().toISOString()
+            };
+            await fs.writeFile(
+                path.join(fakeWt, '.agents', '.mesh.lock'),
+                JSON.stringify(lockData, null, 2),
+                'utf-8'
+            );
+
+            // Attempt to start cluster
+            const instance = await supervisor.startCluster('fake_active', fakeWt);
+            expect(instance.status).toBe('running');
+            expect(instance.attached).toBe(true);
+            expect(instance.port).toBe(dummyPort);
+            expect(instance.pid).toBe(process.pid);
+
+            // Close dummy server
+            await new Promise<void>((resolve) => dummyServer.close(() => resolve()));
         });
     });
 

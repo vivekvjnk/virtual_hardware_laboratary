@@ -132,6 +132,70 @@ export class ClusterSupervisor {
   }
 
   /**
+   * Inspects a workspace worktree for an actively running MESH cluster host.
+   * If .agents/.mesh.lock exists, verifies process viability and socket responsiveness.
+   * Cleans up stale lockfiles if the process is dead and port is inactive.
+   */
+  public async getActiveMeshClusterInfo(
+    worktreePath: string
+  ): Promise<{ pid: number; port: number; serverUrl: string; startedAt?: string } | null> {
+    if (!worktreePath || !existsSync(worktreePath)) {
+      return null;
+    }
+
+    const lockPath = path.join(worktreePath, ".agents", ".mesh.lock");
+    if (!existsSync(lockPath)) {
+      return null;
+    }
+
+    try {
+      const raw = await fs.readFile(lockPath, "utf-8");
+      const data = JSON.parse(raw);
+      const pid = typeof data.pid === "number" ? data.pid : parseInt(data.pid, 10);
+      const port = typeof data.port === "number" ? data.port : parseInt(data.port, 10);
+      const serverUrl = data.server_url || (port ? formatUrl(port) : "");
+
+      if (!port || isNaN(port)) {
+        return null;
+      }
+
+      // Check if process PID is alive
+      let isPidAlive = false;
+      if (pid && !isNaN(pid)) {
+        try {
+          process.kill(pid, 0);
+          isPidAlive = true;
+        } catch (err: any) {
+          isPidAlive = err.code === "EPERM";
+        }
+      }
+
+      // Check if port is actively accepting connections
+      const isPortListening = await this.probePort(port, 200);
+
+      if (isPidAlive || isPortListening) {
+        return {
+          pid: isPidAlive ? pid : (pid || 0),
+          port,
+          serverUrl: formatUrl(port),
+          startedAt: data.started_at
+        };
+      }
+
+      // If both PID is dead and port is not listening, the lock is stale
+      try {
+        await fs.unlink(lockPath);
+        console.log(`[ClusterSupervisor] Removed stale MESH lock file at ${lockPath}`);
+      } catch {}
+
+      return null;
+    } catch (err: any) {
+      console.warn(`[ClusterSupervisor] Could not read lock file at ${lockPath}:`, err.message);
+      return null;
+    }
+  }
+
+  /**
    * Probes if a port is actively accepting connections
    */
   private probePort(port: number, timeoutMs = 250): Promise<boolean> {
@@ -221,8 +285,22 @@ export class ClusterSupervisor {
    * Guarantees that there are enough consecutive ports available from base port for all
    * MESH instances (number of MESH instances = Number of modules + 1(main worktree)).
    */
-  public async allocatePort(clusterId: string, totalInstances?: number): Promise<number> {
+  public async allocatePort(
+    clusterId: string,
+    totalInstances?: number,
+    worktreePath?: string
+  ): Promise<number> {
     const count = totalInstances ?? Math.max(this.clusters.size, 1);
+
+    // 0. Check if active cluster is already running in this worktree
+    const effectiveWt = worktreePath || this.clusters.get(clusterId)?.worktreePath;
+    if (effectiveWt) {
+      const active = await this.getActiveMeshClusterInfo(effectiveWt);
+      if (active) {
+        this.portAllocations.set(clusterId, active.port);
+        return active.port;
+      }
+    }
 
     // 1. Root / Assembly cluster (base port holder)
     if (clusterId === "root") {
@@ -319,10 +397,33 @@ export class ClusterSupervisor {
     const totalInstances = entries.length;
 
     // 1. Build roster map with dynamically allocated non-conflicting ports
+    const seenPaths = new Map<string, string>(); // canonicalPath -> primaryClusterId
+
     for (const [clusterId, wtPath] of entries) {
       const isRoot = clusterId === "root";
-      const port = await this.allocatePort(clusterId, totalInstances);
-      const url = formatUrl(port);
+      const canonicalPath = await fs.realpath(wtPath).catch(() => path.resolve(wtPath));
+
+      if (seenPaths.has(canonicalPath)) {
+        const primaryId = seenPaths.get(canonicalPath)!;
+        const primaryCluster = this.clusters.get(primaryId);
+        if (primaryCluster) {
+          roster.clusters[clusterId] = {
+            name: isRoot ? "Assembly Root" : clusterId,
+            url: primaryCluster.url,
+            worktree: wtPath,
+            type: primaryCluster.type,
+            lead: primaryCluster.lead,
+            port: primaryCluster.port
+          };
+          continue;
+        }
+      }
+      seenPaths.set(canonicalPath, clusterId);
+
+      const activeInfo = await this.getActiveMeshClusterInfo(wtPath);
+      const port = activeInfo ? activeInfo.port : await this.allocatePort(clusterId, totalInstances, wtPath);
+      this.portAllocations.set(clusterId, port);
+      const url = activeInfo?.serverUrl || formatUrl(port);
 
       roster.clusters[clusterId] = {
         name: isRoot ? "Assembly Root" : clusterId,
@@ -342,13 +443,27 @@ export class ClusterSupervisor {
           worktreePath: wtPath,
           type: isRoot ? "assembly" : "module",
           lead: "archy",
-          status: "stopped"
+          status: activeInfo ? "running" : "stopped",
+          pid: activeInfo?.pid ?? null,
+          startedAt: activeInfo?.startedAt,
+          attached: !!activeInfo
         });
       } else {
         const existing = this.clusters.get(clusterId)!;
         existing.port = port;
         existing.url = url;
         existing.worktreePath = wtPath;
+        if (activeInfo) {
+          existing.status = "running";
+          existing.pid = activeInfo.pid;
+          existing.startedAt = activeInfo.startedAt || existing.startedAt;
+          existing.attached = true;
+          existing.error = undefined;
+        }
+      }
+
+      if (activeInfo) {
+        console.log(`[ClusterSupervisor] Discovered actively running MESH cluster '${clusterId}' (PID ${activeInfo.pid}) on port ${port}`);
       }
     }
 
@@ -378,9 +493,12 @@ export class ClusterSupervisor {
     worktreePath: string,
     port?: number
   ): Promise<ClusterInstance> {
-    const allocatedPort = port || (await this.allocatePort(clusterId));
-    const url = formatUrl(allocatedPort);
     const isRoot = clusterId === "root";
+
+    // 1. Check if an active cluster already exists in this workspace
+    const active = await this.getActiveMeshClusterInfo(worktreePath);
+    const allocatedPort = active ? active.port : (port || (await this.allocatePort(clusterId, undefined, worktreePath)));
+    const url = active?.serverUrl || formatUrl(allocatedPort);
 
     let instance = this.clusters.get(clusterId);
     if (!instance) {
@@ -391,13 +509,29 @@ export class ClusterSupervisor {
         worktreePath,
         type: isRoot ? "assembly" : "module",
         lead: "archy",
-        status: "stopped"
+        status: active ? "running" : "stopped",
+        pid: active?.pid ?? null,
+        startedAt: active?.startedAt,
+        attached: !!active
       };
       this.clusters.set(clusterId, instance);
     }
 
+    if (active) {
+      console.log(`[ClusterSupervisor] Attaching to active MESH cluster '${clusterId}' (PID ${active.pid}) on ${url}`);
+      instance.status = "running";
+      instance.port = active.port;
+      instance.url = active.serverUrl;
+      instance.pid = active.pid;
+      instance.startedAt = active.startedAt || instance.startedAt || new Date().toISOString();
+      instance.attached = true;
+      instance.error = undefined;
+      this.portAllocations.set(clusterId, active.port);
+      return instance;
+    }
+
     // Check if already running and responsive
-    if (instance.status === "running" && instance.process && instance.pid) {
+    if (instance.status === "running" && instance.pid) {
       const isListening = await this.probePort(allocatedPort);
       if (isListening) {
         return instance;
@@ -484,6 +618,27 @@ export class ClusterSupervisor {
 
       while (Date.now() - startTime < timeoutMs) {
         if (proc.exitCode !== null) {
+          // If collision detected or process already active, attach instead of failing
+          if (
+            stderrBuffer.includes("Active PID") ||
+            stderrBuffer.includes("only one MESH server is permitted per workspace")
+          ) {
+            const activeFallback = await this.getActiveMeshClusterInfo(worktreePath);
+            if (activeFallback) {
+              console.log(
+                `[ClusterSupervisor] MESH server already active for '${clusterId}' (PID ${activeFallback.pid}), attaching to ${activeFallback.serverUrl}`
+              );
+              instance.status = "running";
+              instance.port = activeFallback.port;
+              instance.url = activeFallback.serverUrl;
+              instance.pid = activeFallback.pid;
+              instance.startedAt = activeFallback.startedAt || new Date().toISOString();
+              instance.attached = true;
+              instance.error = undefined;
+              this.portAllocations.set(clusterId, activeFallback.port);
+              return instance;
+            }
+          }
           throw new Error(`Process terminated prematurely: ${stderrBuffer.slice(-200)}`);
         }
 
@@ -506,6 +661,21 @@ export class ClusterSupervisor {
       }
 
     } catch (err: any) {
+      const activeFallback = await this.getActiveMeshClusterInfo(worktreePath);
+      if (activeFallback) {
+        console.log(
+          `[ClusterSupervisor] Attaching to active MESH cluster '${clusterId}' (PID ${activeFallback.pid}) on ${activeFallback.serverUrl}`
+        );
+        instance.status = "running";
+        instance.port = activeFallback.port;
+        instance.url = activeFallback.serverUrl;
+        instance.pid = activeFallback.pid;
+        instance.startedAt = activeFallback.startedAt || new Date().toISOString();
+        instance.attached = true;
+        instance.error = undefined;
+        this.portAllocations.set(clusterId, activeFallback.port);
+        return instance;
+      }
       instance.status = "error";
       instance.error = err.message;
       console.error(`[ClusterSupervisor] Failed to spawn cluster '${clusterId}':`, err.message);
@@ -542,44 +712,75 @@ export class ClusterSupervisor {
    */
   public async stopCluster(clusterId: string): Promise<void> {
     const instance = this.clusters.get(clusterId);
-    if (!instance || !instance.process) {
-      if (instance) instance.status = "stopped";
+    if (!instance) {
       return;
     }
 
-    const proc = instance.process;
-    console.log(`[ClusterSupervisor] Stopping cluster '${clusterId}' (PID ${instance.pid})...`);
+    if (!instance.process && !instance.pid) {
+      instance.status = "stopped";
+      return;
+    }
+
+    const pid = instance.process?.pid || instance.pid;
+    console.log(`[ClusterSupervisor] Stopping cluster '${clusterId}' (PID ${pid})...`);
 
     try {
-      if (proc.pid) {
+      if (pid) {
         try {
-          process.kill(-proc.pid, "SIGTERM");
-        } catch {
-          proc.kill("SIGTERM");
+          if (instance.process) {
+            try {
+              process.kill(-pid, "SIGTERM");
+            } catch {
+              process.kill(pid, "SIGTERM");
+            }
+          } else {
+            process.kill(pid, "SIGTERM");
+          }
+        } catch (err: any) {
+          if (err.code !== "ESRCH") {
+            console.warn(`[ClusterSupervisor] Error sending SIGTERM to PID ${pid}:`, err.message);
+          }
         }
 
         // Wait up to 1.5s grace period
         const start = Date.now();
         while (Date.now() - start < 1500) {
-          if (proc.exitCode !== null) break;
+          const listening = await this.probePort(instance.port, 100);
+          if (!listening) break;
           await new Promise((r) => setTimeout(r, 100));
         }
 
         // If still alive, SIGKILL
-        if (proc.exitCode === null) {
+        const stillListening = await this.probePort(instance.port, 100);
+        if (stillListening) {
           try {
-            process.kill(-proc.pid, "SIGKILL");
-          } catch {
-            proc.kill("SIGKILL");
-          }
+            if (instance.process) {
+              try {
+                process.kill(-pid, "SIGKILL");
+              } catch {
+                process.kill(pid, "SIGKILL");
+              }
+            } else {
+              process.kill(pid, "SIGKILL");
+            }
+          } catch {}
         }
       }
     } catch (err: any) {
       console.warn(`[ClusterSupervisor] Error stopping cluster '${clusterId}':`, err.message);
     } finally {
+      if (instance.worktreePath) {
+        const lockPath = path.join(instance.worktreePath, ".agents", ".mesh.lock");
+        if (existsSync(lockPath)) {
+          try {
+            await fs.unlink(lockPath);
+          } catch {}
+        }
+      }
       instance.process = null;
       instance.pid = null;
       instance.status = "stopped";
+      instance.attached = false;
     }
   }
 
@@ -590,6 +791,35 @@ export class ClusterSupervisor {
     console.log(`[ClusterSupervisor] Stopping all ${this.clusters.size} clusters...`);
     const stopPromises = Array.from(this.clusters.keys()).map((id) => this.stopCluster(id));
     await Promise.all(stopPromises);
+  }
+
+  /**
+   * Refreshes cluster statuses by checking active lockfiles and socket responsiveness.
+   * Automatically attaches to active MESH hosts that were started externally or survived restarts.
+   */
+  public async refreshClusters(): Promise<ClusterInfo[]> {
+    for (const [id, instance] of this.clusters.entries()) {
+      if (instance.status !== "running" && instance.worktreePath) {
+        const active = await this.getActiveMeshClusterInfo(instance.worktreePath);
+        if (active) {
+          instance.status = "running";
+          instance.port = active.port;
+          instance.url = active.serverUrl;
+          instance.pid = active.pid;
+          instance.startedAt = active.startedAt || instance.startedAt || new Date().toISOString();
+          instance.attached = true;
+          instance.error = undefined;
+          this.portAllocations.set(id, active.port);
+        }
+      } else if (instance.status === "running") {
+        const listening = await this.probePort(instance.port, 100);
+        if (!listening) {
+          instance.status = "stopped";
+          instance.pid = null;
+        }
+      }
+    }
+    return this.getClusters();
   }
 
   /**
@@ -608,7 +838,8 @@ export class ClusterSupervisor {
       status: c.status,
       pid: c.pid,
       startedAt: c.startedAt,
-      error: c.error
+      error: c.error,
+      attached: c.attached
     };
   }
 
@@ -626,7 +857,8 @@ export class ClusterSupervisor {
       status: c.status,
       pid: c.pid,
       startedAt: c.startedAt,
-      error: c.error
+      error: c.error,
+      attached: c.attached
     }));
   }
 }

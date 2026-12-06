@@ -31,6 +31,7 @@ export interface ClusterInstance {
   status: ClusterStatus;
   startedAt?: string;
   error?: string;
+  attached?: boolean;
 }
 
 /**
@@ -47,6 +48,7 @@ export interface ClusterInfo {
   pid?: number | null;
   startedAt?: string;
   error?: string;
+  attached?: boolean;
 }
 
 /**

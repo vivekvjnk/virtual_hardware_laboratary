@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Virtual Hardware Laboratory (VHL) – TypeScript-based MCP server for tscircuit-driven hardware design",
   "scripts": {
-    "dev": "tsx src/workspace/index.ts",
+    "dev": "tsx watch src/workspace/index.ts",
     "build": "tsc",
     "start": "node dist/workspace/index.js",
     "start:workspace": "tsx src/workspace/index.ts",
