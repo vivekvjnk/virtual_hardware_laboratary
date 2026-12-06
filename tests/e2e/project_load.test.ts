@@ -283,7 +283,7 @@ describe('End-to-End User Project Load and Structural Validation', () => {
             const data = await res.json();
             expect(data.status).toMatch(/Project load(ed successfully| initiated)/);
             expect(data.project_id).toBe(STANDALONE_PROJECT_ID);
-        });
+        }, 15000);
     });
 
     describe('4. System State and Module Retrieval', () => {

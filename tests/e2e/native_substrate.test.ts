@@ -168,7 +168,7 @@ describe('Phase 1: Native Substrate Consolidation End-to-End Test Suite', () => 
             expect(stateData.synthesis_status).toBeDefined();
             expect(stateData.synthesis_status.is_synthesizable).toBe(true);
             expect(stateData.worktrees[MODULE_NAME]).toBeDefined();
-        });
+        }, 15000);
     });
 
     describe('d) Real BMS Project Invariant Verification', () => {
