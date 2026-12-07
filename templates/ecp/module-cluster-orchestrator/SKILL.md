@@ -94,12 +94,14 @@ Archy tracks cluster attempts in memory:
 
 ## 3. Hierarchical Escalation to `root_master_archy`
 
-Archy MUST escalate upward to **`root_master_archy`** under two strict conditions:
+Archy MUST escalate upward to **`root_master_archy`** under three strict conditions:
 
 1. **Unresolvable Boundary Contradiction**:
-   - When Module Boundary specifications conflict with sibling modules or system-level constraints.
+   - When Module Boundary specifications conflict with sibling modules or physical component capabilities.
 2. **Cluster Self-Healing Exhaustion (3 Failed Outer Loops)**:
    - When 3 consecutive cluster rectification loops fail to achieve `ACCEPT`.
+3. **Assembly Binding Engineering Change Order (ECO)**:
+   - When Root Master Archy or Assembly Archy reports an electrical mismatch during assembly binding analysis that cannot be satisfied within existing component operating limits.
 
 > **CRITICAL INVARIANT:** Archy never escalates directly to the Human Agent. Archy reports to `root_master_archy`, who maintains system-level context and serves as the sole escalation point to the Human Agent.
 

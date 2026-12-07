@@ -1,883 +1,317 @@
-# Virtual Hardware Laboratory (VHL) 🔧
+# Virtual Hardware Laboratory (VHL)
+### Agent-Native Embedded System Design Platform & Hardware Compiler
 
-A TypeScript-based Model Context Protocol (MCP) server for tscircuit-driven hardware design. VHL enables LLM agents to search, validate, and manage hardware components through a standardized API.
+Virtual Hardware Laboratory (VHL) is an agent-native embedded systems platform and hardware compiler that decouples logical and electrical circuit design from physical board realization. Drawing structural rigor from aerospace Interface Requirements Documents (such as NASA Appendix L), VLSI semiconductor design flows, and typed Interface Definition Languages (IDLs), VHL coordinates autonomous multi-agent clusters across deterministic physical and electrical verification gates.
 
-## 🎯 Overview
+---
 
-VHL Library provides:
+## 1. End-to-End VHL Workflow: Tiered Convergence Loop
 
-- **Component Management**: Add, validate, and store TSX components and KiCAD footprints
-- **Library Search**: Search both local and global (tscircuit) component libraries
-- **Dual Transport**: Run locally via stdio or as a Docker service via HTTP
-- **Automatic Validation**: TypeScript compilation and dependency checking
-- **MCP Protocol**: Standardized interface for AI agent integration
+Hardware design in VHL follows a structured, multi-phase lifecycle governed by three nested self-healing loops. System intent flows top-down, physical component reality emerges bottom-up through module synthesis, and top-level assemblies bind reusable IP cores deterministically.
 
-## ⚡ Quick Start
+```mermaid
+flowchart TD
+    %% Phase 1
+    subgraph P1 ["Phase 1: Top-Down System Decomposition"]
+        ROOT[root_master_archy]
+        INTENT["System Architecture Intent\n(Mermaid Block Diagram & Subgraph Partitions)"]
+        PARTS["Assembly Partitions Defined\n(e.g., control-circuit, power-circuit)"]
+        ROOT --> INTENT
+        ROOT --> PARTS
+    end
 
-### Local Development (stdio)
+    %% Phase 2
+    subgraph P2 ["Phase 2: Concurrent Module Synthesis (Cluster Level)"]
+        direction TB
+        M_ARCHY["Module Archy\n(Cluster Orchestrator)"]
+        SCUD["Shared Circuit Understanding Document\n(<module>.scud)"]
+        CONTRACT["Published Module Contract\n(<module>.contract.pbtxt)"]
+        LIB["Librarian\n(Component Procurement)"]
+        ANA["ANA\n(Circuit TSX Synthesizer)"]
+        GATE_MOD{"vhl_idl_verify\n(Module Gate)"}
 
-```bash
-# Install dependencies
-pnpm install
+        M_ARCHY -->|Authors| SCUD
+        SCUD -->|Derives| CONTRACT
+        M_ARCHY -->|Delegates BOM| LIB
+        LIB -->|Footprints & Models| ANA
+        M_ARCHY -->|Delegates Wiring| ANA
+        ANA -->|Synthesizes TSX| GATE_MOD
+        CONTRACT -->|Validates| GATE_MOD
+        GATE_MOD -->|Pass| M_DONE["Module Package Complete\n(.contract.pbtxt + .tsx)"]
+    end
 
-# Run the MCP server
-pnpm run dev
+    %% Phase 3
+    subgraph P3 ["Phase 3: Assembly Late-Binding Synthesis"]
+        ASSY_ARCHY["Assembly Archy\n(<assembly>_archy)"]
+        BINDING["Assembly Binding Contract\n(<assembly>.binding.pbtxt)"]
+        ASSY_ARCHY -->|Ingests Contracts & Intent| BINDING
+    end
 
-# Run tests
-pnpm test
+    %% Phase 4
+    subgraph P4 ["Phase 4: Deterministic System Verification Gate"]
+        GATE_SYS{"vhl_idl_verify\n(System Gate)\n- Voltage Envelopes\n- Power DAG Budgets\n- Galvanic Barriers\n- Pin Completeness"}
+        BINDING --> GATE_SYS
+    end
+
+    %% Phase 5
+    subgraph P5 ["Phase 5: Tier 3 System Reconciliation Loop"]
+        RECON["root_master_archy\n(System Arbitration)"]
+        ECO["Engineering Change Order (ECO)\n(Re-delegates to Module Archy)"]
+        HIL["Human-in-the-Loop (HIL)\n(Escalate if >3 loops)"]
+        RECON -->|Issue ECO| ECO
+        RECON -->|Exhausted| HIL
+    end
+
+    %% Phase 6
+    subgraph P6 ["Phase 6: Top-Level Physical Routing & Layout"]
+        ASSY_ANA["Assembly ANA\n(Top-Level TSX Wiring)"]
+        ASSY_LAYOUT["Assembly Layout\n(Macro Floorplanning & Cypress Autorouting)"]
+        BOARD["Final Manufactured Board\n(Gerbers, BOM, Circuit JSON)"]
+        ASSY_ANA --> ASSY_LAYOUT --> BOARD
+    end
+
+    %% Transitions
+    P1 -->|Commissions Clusters| P2
+    M_DONE -->|Submits Deliverables| P3
+    P3 --> P4
+    GATE_SYS -->|FAIL: Mismatch / Deficit| RECON
+    ECO -->|Targeted Rework| M_ARCHY
+    GATE_SYS -->|PASS: Cleared All 4 Gates| P6
 ```
 
-### Docker Deployment (HTTP)
+---
 
-```bash
-# Using Docker Compose (Recommended)
-docker-compose up -d
+## 2. The VHL Hierarchy of Truth
 
-# The service will be available at:
-# http://localhost:8080/mcp
+In autonomous hardware synthesis, dogmatically enforcing boundary text before components are selected causes architectural deadlock. VHL enforces an evolved **Hierarchy of Truth**:
 
-# View logs
-docker-compose logs -f
-
-# Stop the service
-docker-compose down
+```
+┌────────────────────────────────────────────────────────────────────────┐
+│                      THE VHL HIERARCHY OF TRUTH                        │
+├────────────────────────────────────────────────────────────────────────┤
+│ 1. Physics & Datasheet are Immutable Law                               │
+│    Silicon electrical thresholds, breakdown voltages, and thermal      │
+│    limits cannot be compromised or overridden by text assumptions.    │
+│                                                                        │
+│ 2. System Functional Intent is Governance                              │
+│    The high-level role assigned to the module by Root Master Archy     │
+│    (e.g., "Measure current up to 50A, isolate to 1000V") must be met.  │
+│                                                                        │
+│ 3. Published Module Contract (.contract.pbtxt) is Executable Truth     │
+│    Once derived from SCUD analysis and component datasheets, the typed │
+│    Protobuf contract governs all downstream assembly gates.            │
+│                                                                        │
+│ 4. Reference Schematic is Baseline                                     │
+│    A starting point to adapt, prune, or augment.                       │
+└────────────────────────────────────────────────────────────────────────┘
 ```
 
-## 🐳 Docker Container Setup
+---
 
-### Prerequisites
+## 3. The Six Primary Engineering Artifacts
 
-- Docker and Docker Compose installed
-- Node.js 20+ (for local development)
+Across the entire VHL synthesis lifecycle, engineering state is captured in six authoritative, structured artifacts:
 
-### Build and Run
+| # | Artifact | Format / Extension | Primary Owner | Description & Role |
+|:-:|:---|:---|:---|:---|
+| **1** | **System Architecture Intent** | Markdown with Mermaid (`system-intent.md`) | `root_master_archy` | Defines the top-level functional block diagram, abstract inter-module relationships, and board assembly groupings. Contains **zero premature physical pin constraints**. |
+| **2** | **SCUD Documents** | Structured Markdown (`<name>.scud`) | Module & Assembly Archies | The **Shared Circuit Understanding Document** (5 sections). Captures design reasoning, architectural deviations, BOM inventory, internal netlist, and explicit engineering uncertainties. |
+| **3** | **Module Boundary Contract** | Protobuf Text (`<module>.contract.pbtxt`) | Module `archy` | The authoritative, typed hardware specification of a reusable module IP core. Encodes exact integer units (`mV`, `mA`, `µm`), operating envelopes, internal ground domains, and lifecycle contracts. |
+| **4** | **Assembly Binding Contract** | Protobuf Text (`<assembly>.binding.pbtxt`) | Assembly `archy` | The late-binding place-and-route specification. Resolves module ports into physical nets (`VIRTUAL_PCB_NET`, `BOARD_TO_BOARD_CONN`), allocates power DAG budgets, and enforces galvanic isolation barrier rules. |
+| **5** | **Circuit Implementation Code** | TypeScript / React (`<name>.tsx`) | `ana` / Assembly `ana` | Declarative `tscircuit` code defining the physical schematic, components, pin connections, passive filtering, and PCB board properties. |
+| **6** | **Evaluation Logs, Libraries & Outputs** | JSON, SQLite, DB (`circuit.json`, `state.db`) | Platform / `librarian` | Deterministic verification logs, PCB placement candidates, component footprints (`components/*.tsx`), and atomic Git ledger records. |
 
-#### Option 1: Docker Compose
+---
 
-```bash
-# Build and start
-docker-compose up -d
+## 4. Deep Dive into the Core Artifacts
 
-# Check status
-docker-compose ps
+### 4.1 System Architecture Intent (Mermaid Subgraphs)
+Rather than writing fragile prose tables before component selection, `root_master_archy` captures system decomposition using conceptual Mermaid diagrams with embedded assembly partitions:
 
-# View logs
-docker-compose logs -f vhl-library
+```mermaid
+graph TD
+  subgraph Assembly_Control ["Assembly: control-circuit"]
+    MCU[microcontroller-module\nRole: Safety & Algorithms]
+    LVPS[low-voltage-power-supply\nRole: Logic Power Generation]
+  end
 
-# Stop and remove
-docker-compose down
+  subgraph Assembly_Power ["Assembly: power-circuit"]
+    SWC[switching-circuit\nRole: Power Switching & Shunt]
+    CS[current-sensing\nRole: Isolated Current Sense]
+    HVPS[high-voltage-power-supply\nRole: Hot-side DC/DC]
+    BMM[bms-monitor-module\nRole: Cell Monitoring & Balancing]
+    CB[communication-bridge\nRole: Isolated Daisy Chain Gateway]
+  end
+
+  %% Conceptual Flows (Zero Premature Pin Constraints)
+  EXT_BAT[(Traction Battery)] -->|High Voltage| HVPS
+  EXT_BAT -->|Power Path| SWC
+  HVPS -->|Isolated Hot Power| CS
+  HVPS -->|Isolated Gate Power| SWC
+  SWC -->|Kelvin Sense Drop| CS
+  CS -->|Isolated Telemetry| MCU
+  MCU -->|Switch Control| SWC
+  MCU <-->|Host Serial Comm| CB
+  CB <-->|Isolated Daisy Chain| BMM
+  LVPS -->|3.3V Logic Rail| MCU
 ```
 
-#### Option 2: Docker CLI
+### 4.2 Module Interface Boundary Contracts (`.contract.pbtxt`)
+The module contract is the published specification of an IP block, conforming to `vhl/core/v1/module_contract.proto`:
 
-```bash
-# Build the image
-docker build -t vhl-library .
+```protobuf
+module_name: "switching-circuit"
+version: "1.0.0"
+primary_ic: "8x CRSS042N10N, 1.0mOhm Precision Shunt, TLP250"
+description: "Low-side power switching (CHG/DSG disconnect) and integrated precision Kelvin shunt sensing."
 
-# Run the container
-docker run -d \
-  --name vhl-library \
-  -p 8080:8080 \
-  -v vhl-lib:/app/lib \
-  -e VHL_TRANSPORT=http \
-  -e PORT=8080 \
-  vhl-library
+internal_domains: {
+  domain_id: "HV_BAT_MINUS"
+  description: "Traction pack negative reference before switches"
+  reference_ground_port: "P2.4"
+}
+internal_domains: {
+  domain_id: "LV_CHASSIS"
+  description: "Opto-isolated low-voltage digital control domain"
+  reference_ground_port: "P3.3"
+}
 
-# Check health
-curl http://localhost:8080/health
-
-# View logs
-docker logs -f vhl-library
-
-# Stop and remove
-docker stop vhl-library && docker rm vhl-library
-```
-
-### Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `VHL_TRANSPORT` | `stdio` | Transport mode: `stdio` (local) or `http` (Docker) |
-| `PORT` | `8080` | HTTP server port (only for http transport) |
-| `VHL_LIBRARY_DIR` | `/app/lib` | Directory for persistent component storage |
-
-### Volume Persistence
-
-The Docker container uses a named volume (`vhl-lib`) to persist components:
-
-```bash
-# Inspect the volume
-docker volume inspect vhl-lib
-
-# Backup the volume
-docker run --rm -v vhl-lib:/data -v $(pwd):/backup alpine tar czf /backup/vhl-backup.tar.gz -C /data .
-
-# Restore from backup
-docker run --rm -v vhl-lib:/data -v $(pwd):/backup alpine tar xzf /backup/vhl-backup.tar.gz -C /data
-```
-
-## 📡 MCP Server API Reference
-
-The VHL Library implements the Model Context Protocol (MCP) and exposes three tools via JSON-RPC 2.0.
-
-### Transport Modes
-
-#### stdio Transport (Local Development)
-- Used by default when running locally
-- Communication via stdin/stdout
-- Best for testing, CI, and local development
-
-#### HTTP Transport (Docker)
-- Enabled when `VHL_TRANSPORT=http`
-- RESTful JSON-RPC endpoint at `POST /mcp`
-- Health check endpoint at `GET /health`
-- Best for production deployments and remote access
-
-### Tool 1: `add_component`
-
-Add or update a TSX component or KiCAD footprint in the local library.
-
-**Input Schema:**
-```json
-{
-  "component_name": "string (required)",
-  "file_content": "string (required)"
+ports: {
+  port_id: "P2.1"
+  name: "SRP"
+  direction: PORT_DIR_OUTPUT
+  nature: SIGNAL_NATURE_KELVIN_SENSE
+  domain_id: "HV_BAT_MINUS"
+  voltage: { min: { value: -250 }, nom: { value: 0 }, max: { value: 250 } }
+  description: "Precision current sense positive Kelvin tap."
+}
+ports: {
+  port_id: "P3.1"
+  name: "CTRL_DSG"
+  direction: PORT_DIR_INPUT
+  nature: SIGNAL_NATURE_DIGITAL_DISCRETE
+  domain_id: "LV_CHASSIS"
+  voltage: { min: { value: 0 }, nom: { value: 3300 }, max: { value: 3600 } }
+  current: { continuous_max: { value: 10 } }
+  description: "MCU command driving optocoupler LED to enable discharge bank."
 }
 ```
 
-**Parameters:**
-- `component_name`: Component name (e.g., `MyResistor`) or filename with extension (e.g., `footprint.kicad_mod`)
-  - For TSX files: Name will have `.tsx` appended if not specified
-  - For KiCAD files: Must end with `.kicad_mod`
-- `file_content`: Complete file content (TSX or KiCAD footprint format)
+### 4.3 Assembly Binding Contracts (`.binding.pbtxt`)
+Assembly binding realizes interconnects without modifying the underlying IP cores, conforming to `vhl/core/v1/system_binding.proto`:
 
-**Validation Rules:**
-- TSX files must be valid TypeScript with JSX
-- TSX files must export at least one symbol
-- TSX files importing `.kicad_mod` files must have those footprints already in the library
-- KiCAD `.kicad_mod` files are accepted without compilation validation
+```protobuf
+system_id: "power-circuit"
+version: "1.0.0"
+target_assembly: "power-circuit"
 
-**Response:**
-```json
-{
-  "success": true,
-  "component": {
-    "success": true,
-    "componentPath": "/app/lib/MyResistor.tsx"
-  }
+isolation_barriers: {
+  barrier_id: "BARRIER_HV_TO_LV"
+  domain_a: "HV_BAT_MINUS"
+  domain_b: "LV_CHASSIS"
+  technology: ISOLATION_CAPACITIVE
+  withstand_voltage: { value: 1000000 } # 1000V DC rated
+  min_creepage: { value: 9100 }         # 9.1 mm PCB spacing
+}
+
+instances: {
+  instance_id: "swc"
+  module_name: "switching-circuit"
+  contract_file: "switching_circuit/switching-circuit.contract.pbtxt"
+}
+instances: {
+  instance_id: "cs"
+  module_name: "current-sensing"
+  contract_file: "current-sensing/current-sensing.contract.pbtxt"
+}
+
+# Precision Kelvin Sense Pair
+nets: {
+  net_name: "NET_CURRENT_SRP"
+  topology: INTERCONNECT_KELVIN_PAIR
+  driver: { instance_id: "swc", port_name: "SRP" }
+  sinks: { instance_id: "cs", port_name: "SRP_IN" }
+  max_trace_length: { value: 25000 } # 25mm trace budget
 }
 ```
 
-**Error Response:**
-```json
-{
-  "success": false,
-  "errors": [
-    "Component must export at least one symbol"
-  ]
-}
+---
+
+## 5. The Three-Tier Convergence & Self-Healing Control Loops
+
+To guarantee rapid convergence and prevent infinite autonomous agent loops, VHL bounds error recovery across three explicit tiers:
+
+```text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│             TIER 3: SYSTEM ASSEMBLY LOOP (Root Master Archy)                 │
+│                                                                              │
+│  Runs vhl_idl_verify on Assembly Binding ──► Clears 4 Gates?                 │
+│         ▲                                    │                               │
+│         │                                    ├── [YES] ──► Proceed to Layout │
+│         │                                    │                               │
+│         │                                    └── [NO: Mismatch / Deficit]    │
+│         │                                                                    │
+│  System Attempt <= 3?                                                        │
+│    ├── YES: Issue Engineering Change Order (ECO) to Module Archies          │
+│    └── NO:  Escalate to Human Agent (HIL) with concise technical trade-off   │
+└─────────┼────────────────────────────────────────────────────────────────────┘
+          │
+┌─────────▼────────────────────────────────────────────────────────────────────┐
+│             TIER 2: MODULE CLUSTER LOOP (Module Archy Orchestrator)          │
+│                                                                              │
+│  Ingests Task / ECO ──► Delegates to Librarian / ANA                         │
+│         ▲                    │                                               │
+│         │                    ├── [ACCEPT] ──► Publishes Contract & TSX       │
+│         │                    │                                               │
+│         │                    └── [ESCALATION: >3 Inner Fails / Ambiguity]    │
+│         │                                                                    │
+│  Cluster Attempt <= 3?                                                       │
+│    ├── YES: Re-delegate to Librarian (Part Defect) or ANA (SCUD Clarification)│
+│    └── NO:  Escalate upward to Root Master Archy                             │
+└─────────┼────────────────────────────────────────────────────────────────────┘
+          │
+┌─────────▼────────────────────────────────────────────────────────────────────┐
+│             TIER 1: INNER COMPILER LOOP (ANA Circuit Designer)               │
+│                                                                              │
+│  Synthesizes <module>.tsx ──► Runs circuit_evaluator                         │
+│         ▲                            │                                       │
+│         ├── [REJECT: Attempt <= 3] ──┤                                       │
+│         │   (Local TSX/DRC Fixes)    └── [ACCEPT] ──► Reports SUCCESS        │
+│         │                                                                    │
+│         └──────────────────────────── [Attempt > 3] ──► Escalates to Archy   │
+└──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Example (HTTP):**
+---
+
+## 6. The Deterministic Verification Gates (`vhl-hardware-idl`)
+
+VHL provides a standalone, deterministic physical verification engine:
 ```bash
-curl -X POST http://localhost:8080/mcp \
-  -H "Content-Type: application/json" \
-  -d '{
-    "jsonrpc": "2.0",
-    "id": 1,
-    "method": "tools/call",
-    "params": {
-      "name": "add_component",
-      "arguments": {
-        "component_name": "MyResistor",
-        "file_content": "import { resistor } from \"@tsci/seveibar.resistor\";\n\nexport const MyResistor = (props: { resistance: string }) => {\n  return <resistor resistance={props.resistance} />;\n};"
-      }
-    }
-  }'
+.agents/skills/vhl-hardware-idl/tools/vhl_idl_verify <target.binding.pbtxt | target.contract.pbtxt>
 ```
 
-### Tool 2: `list_local_components`
+The verifier executes four mandatory physical checks:
+1. **Net Wiring & Port Resolution Gate:** Confirms that all referenced instance ports exist, match signal nature, and obey driver/sink directionality.
+2. **Electrical Envelope & Power Compatibility Gate:** Mathematically verifies that driver voltages fall within sink operational bounds ($V_{drv\_nom} \in [V_{snk\_min}, V_{snk\_max}]$) and sums all sink current loads to verify source capacity ($\sum I_{snk} \le I_{src\_cont}$), reporting exact milliampere headroom margins.
+3. **Galvanic Domain Isolation Gate:** Inspects all endpoints across each net. If a net crosses differing ground domain references (e.g., `HV_BAT_MINUS` to `LV_CHASSIS`), it halts compilation unless an approved `IsolationBarrierRule` (capacitive, optical, or magnetic) is declared with certified breakdown voltage and creepage distance.
+4. **Port Completeness Gate:** Prohibits floating inputs by verifying that every declared input port is tied to a valid driver or mapped to an external system boundary pin.
 
-List all components in the local library.
-
-**Input Schema:**
-```json
-{}
-```
-
-**Response:**
-```json
-{
-  "components": [
-    {
-      "name": "MyResistor",
-      "file": "MyResistor.tsx"
-    },
-    {
-      "name": "MyCapacitor",
-      "file": "MyCapacitor.tsx"
-    }
-  ],
-  "count": 2
-}
-```
-
-**Example (HTTP):**
+### Zero-Drift Living Documentation Generator
 ```bash
-curl -X POST http://localhost:8080/mcp \
-  -H "Content-Type: application/json" \
-  -d '{
-    "jsonrpc": "2.0",
-    "id": 2,
-    "method": "tools/call",
-    "params": {
-      "name": "list_local_components",
-      "arguments": {}
-    }
-  }'
+.agents/skills/vhl-hardware-idl/tools/vhl_idl_export_doc <module.contract.pbtxt> -o <resources/module-boundary.md>
 ```
+Compiles `.contract.pbtxt` machine contracts directly into formatted NASA/IEEE-standard Markdown boundary documents, ensuring human documentation never drifts from verified code.
 
-### Tool 3: `resolve_component`
+---
 
-Search global (tscircuit registry) libraries for components and import them into the local library. This is a **multi-step transaction** that may require user selection.
+## 7. Collaborative Multi-Agent Network (MESH Protocol)
 
-**Input Schema:**
-```json
-{
-  "query": "string (required)"
-}
-```
+VHL operates on the **MESH Agent2Agent (A2A)** protocol, where specialized agents communicate via typed JSON-RPC turns over local HTTP daemons:
 
-**Parameters:**
-- `query`: Search query (e.g., `NE555`) or a specific component name from a previous search result (e.g., `NE555P`).
-
-**Workflow:**
-1. **Search**: Call `resolve_component` with a general query.
-2. **Selection Required**: If multiple matches are found, the server returns `status: "selection_required"` with a list of `options`.
-3. **Resolve**: Call `resolve_component` again with the *exact* name of the desired component from the `options` list.
-4. **Resolved**: The server imports the component and returns `status: "resolved"` with the local `path`.
-
-**Response Examples:**
-
-*Selection Required:*
-```json
-{
-  "status": "selection_required",
-  "options": [
-    "NE555",
-    "NE555P",
-    "NE555N"
-  ]
-}
-```
-
-*Resolved:*
-```json
-{
-  "status": "resolved",
-  "component": "NE555P",
-  "path": "/app/lib/NE555P.tsx"
-}
-```
-
-*No Results:*
-```json
-{
-  "status": "no_results",
-  "message": "No results found matching your query."
-}
-```
-
-**Example (HTTP):**
-```bash
-curl -X POST http://localhost:8080/mcp \
-  -H "Content-Type: application/json" \
-  -d '{
-    "jsonrpc": "2.0",
-    "id": 3,
-    "method": "tools/call",
-    "params": {
-      "name": "resolve_component",
-      "arguments": {
-        "query": "NE555"
-      }
-    }
-  }'
-```
-
-### List Available Tools
-
-Query the server for all available tools:
-
-**Request:**
-```bash
-curl -X POST http://localhost:8080/mcp \
-  -H "Content-Type: application/json" \
-  -d '{
-    "jsonrpc": "2.0",
-    "id": 0,
-    "method": "tools/list"
-  }'
-```
-
-**Response:**
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 0,
-  "result": {
-    "tools": [
-      {
-        "name": "add_component",
-        "description": "Add or update a TSX component or KiCAD footprint (.kicad_mod) in the local library. Validation is automatic.",
-        "inputSchema": { ... }
-      },
-      {
-        "name": "list_local_components",
-        "description": "List components explicitly added to the local library.",
-        "inputSchema": { ... }
-      },
-      {
-        "name": "resolve_component",
-        "description": "Resolve a component into local imports. May require selection.",
-        "inputSchema": { ... }
-      }
-    ]
-  }
-}
-```
-
-## 🤖 LLM Agent Integration Guide
-
-### Overview
-
-VHL Library is designed to be used by LLM agents to manage hardware components. The MCP protocol provides a standardized interface that agents can use to:
-
-1. Search for components in local and global libraries
-2. Add new components with automatic validation
-3. List existing local components
-4. Manage component dependencies
-
-### Integration Steps
-
-#### Step 1: Connect to the MCP Server
-
-Choose your transport based on deployment:
-
-**Option A: stdio Transport (Local)**
-```typescript
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { spawn } from 'child_process';
-
-// Spawn the VHL server process
-const serverProcess = spawn('node', ['dist/index.js'], {
-  env: { ...process.env, VHL_TRANSPORT: 'stdio' }
-});
-
-// Create stdio transport
-const transport = new StdioClientTransport({
-  command: 'node',
-  args: ['dist/index.js'],
-  env: { VHL_TRANSPORT: 'stdio' }
-});
-
-// Connect client
-const client = new Client({
-  name: 'my-agent',
-  version: '1.0.0'
-}, {
-  capabilities: {}
-});
-
-await client.connect(transport);
-```
-
-**Option B: HTTP Transport (Docker)**
-```typescript
-// Simple HTTP client example
-async function callMCPTool(toolName: string, args: any) {
-  const response = await fetch('http://localhost:8080/mcp', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: Date.now(),
-      method: 'tools/call',
-      params: {
-        name: toolName,
-        arguments: args
-      }
-    })
-  });
-
-  const result = await response.json();
-  
-  if (result.error) {
-    throw new Error(result.error.message);
-  }
-
-  // Parse the text content
-  const content = result.result.content[0];
-  return JSON.parse(content.text);
-}
-```
-
-#### Step 2: Discover Available Tools
-
-```typescript
-// Using HTTP
-const toolsResponse = await fetch('http://localhost:8080/mcp', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({
-    jsonrpc: '2.0',
-    id: 1,
-    method: 'tools/list'
-  })
-});
-
-const tools = await toolsResponse.json();
-console.log(tools.result.tools);
-```
-
-#### Step 3: Use the Tools
-
-**Search and Resolve Components:**
-```typescript
-// Phase 1: Search
-const searchResult = await callMCPTool('resolve_component', {
-  query: 'NE555'
-});
-
-if (searchResult.status === 'selection_required') {
-  // Phase 2: Select from options
-  const selectedComponent = searchResult.options[0];
-  const resolveResult = await callMCPTool('resolve_component', {
-    query: selectedComponent
-  });
-  console.log('Resolved:', resolveResult.path);
-} else if (searchResult.status === 'resolved') {
-  console.log('Already resolved:', searchResult.path);
-}
-```
-
-**Add a Component:**
-```typescript
-const componentCode = `
-import { resistor } from "@tsci/seveibar.resistor";
-
-export const MyCustomResistor = (props: { resistance: string; power?: string }) => {
-  return <resistor resistance={props.resistance} />;
-};
-`;
-
-const result = await callMCPTool('add_component', {
-  component_name: 'MyCustomResistor',
-  file_content: componentCode
-});
-
-if (result.success) {
-  console.log('Component added:', result.componentPath);
-} else {
-  console.error('Validation failed:', result.errors);
-}
-```
-
-**Add a KiCAD Footprint:**
-```typescript
-const footprintContent = `(module MY_FOOTPRINT
-  (layer F.Cu)
-  (at 0 0)
-  ...
-)`;
-
-const result = await callMCPTool('add_component', {
-  component_name: 'my_custom_footprint.kicad_mod',
-  file_content: footprintContent
-});
-```
-
-**List Local Components:**
-```typescript
-const components = await callMCPTool('list_local_components', {});
-
-console.log('Local library:', components);
-// [
-//   { name: 'MyCustomResistor', file: 'MyCustomResistor.tsx' },
-//   ...
-// ]
-```
-
-#### Step 4: Handle Component Dependencies
-
-When adding TSX components that import KiCAD footprints, ensure the footprints are added first:
-
-```typescript
-// Step 1: Add the footprint
-await callMCPTool('add_component', {
-  component_name: 'custom.kicad_mod',
-  file_content: footprintContent
-});
-
-// Step 2: Add the TSX component that uses it
-const componentWithFootprint = `
-import customFootprint from "./custom.kicad_mod";
-
-export const MyComponent = () => {
-  return <footprint footprint={customFootprint} />;
-};
-`;
-
-await callMCPTool('add_component', {
-  component_name: 'MyComponent',
-  file_content: componentWithFootprint
-});
-```
-
-### Agent Workflow Example
-
-Here's a complete workflow for an agent creating a new component:
-
-```typescript
-class HardwareDesignAgent {
-  async createComponent(userRequest: string) {
-    // 1. Search for existing components
-    const searchResult = await callMCPTool('resolve_component', {
-      query: userRequest
-    });
-
-    // 2. If found or selection required, handle it
-    if (searchResult.status === 'resolved') {
-      return { found: true, path: searchResult.path };
-    }
-    
-    if (searchResult.status === 'selection_required') {
-      // Logic to pick best match or ask user
-      const bestMatch = searchResult.options[0];
-      const finalResult = await callMCPTool('resolve_component', {
-        query: bestMatch
-      });
-      return { found: true, path: finalResult.path };
-    }
-
-    // 3. Generate new component code (using LLM)
-    const generatedCode = await this.generateComponentCode(userRequest);
-
-    // 4. Add to library with validation
-    const result = await callMCPTool('add_component', {
-      component_name: this.extractComponentName(generatedCode),
-      file_content: generatedCode
-    });
-
-    // 5. Handle validation errors
-    if (!result.success) {
-      // Retry with fixed code
-      const fixedCode = await this.fixValidationErrors(
-        generatedCode,
-        result.errors
-      );
-      
-      return await callMCPTool('add_component', {
-        component_name: this.extractComponentName(fixedCode),
-        file_content: fixedCode
-      });
-    }
-
-    return { created: true, path: result.componentPath };
-  }
-}
-```
-
-### Testing Your Agent
-
-Use the provided test suite as a reference:
-
-```bash
-# Run MCP server tests
-pnpm test tests/mcp/
-
-# Run Docker integration tests
-pnpm test tests/docker/
-```
-
-## 🏗️ Architecture
-
-### System Overview
-
-```
-┌─────────────────────────────────────────────┐
-│            LLM Agent / Client               │
-│                                             │
-│  • Component search & discovery             │
-│  • Component generation                     │
-│  • Validation & error handling              │
-└─────────────────┬───────────────────────────┘
-                  │
-                  │ MCP Protocol (JSON-RPC 2.0)
-                  │
-        ┌─────────┴──────────┐
-        │                    │
-    stdio (local)       HTTP (Docker)
-        │                    │
-        └─────────┬──────────┘
-                  │
-┌─────────────────▼───────────────────────────┐
-│         VHL Library MCP Server              │
-│                                             │
-│  ┌─────────────────────────────────────┐   │
-│  │  Tool Handlers                      │   │
-│  │  • add_component                    │   │
-│  │  • list_local_components            │   │
-│  │  • resolve_component                │   │
-│  └─────────────────────────────────────┘   │
-│                                             │
-│  ┌─────────────────────────────────────┐   │
-│  │  Validation Engine                  │   │
-│  │  • TypeScript compilation           │   │
-│  │  • Export detection                 │   │
-│  │  • Dependency checking              │   │
-│  └─────────────────────────────────────┘   │
-│                                             │
-│  ┌─────────────────────────────────────┐   │
-│  │  Library Manager                    │   │
-│  │  • Local library (filesystem)       │   │
-│  │  • Global search (tscircuit CLI)    │   │
-│  └─────────────────────────────────────┘   │
-└─────────────────────────────────────────────┘
-```
-
-### Directory Structure
-
-```
-virtual_hardware_laboratory/
-├── src/
-│   ├── config/
-│   │   └── paths.ts              # Path configuration
-│   ├── library/
-│   │   ├── local/                # Local component storage
-│   │   └── validator.ts          # Component validation logic
-│   ├── mcp/
-│   │   ├── server.ts             # MCP server core
-│   │   ├── tools/
-│   │   │   ├── addComponent.ts   # Add component tool
-│   │   │   ├── listLocal.ts      # List local components tool
-│   │   │   └── resolveComponent.ts # Resolve component tool
-│   │   └── transport/
-│   │       └── HttpServerTransport.ts  # HTTP transport
-│   ├── runtime/
-│   │   └── libraryFs.ts          # Filesystem operations
-│   └── index.ts                  # Application entry point
-├── tests/
-│   ├── mcp/                      # MCP server tests
-│   ├── library/                  # Validation tests
-│   └── docker/                   # Docker integration tests
-├── Dockerfile                    # Docker image definition
-├── docker-compose.yml            # Docker Compose configuration
-└── package.json                  # Dependencies and scripts
-```
-
-### Component Lifecycle
-
-1. **Search**: Agent searches for components using `resolve_component`
-2. **Generate**: If not found, agent generates component code
-3. **Stage**: Component is written to temporary directory
-4. **Validate**: TypeScript compilation and dependency checks
-5. **Commit**: If valid, moved to local library directory
-6. **Cleanup**: Temporary files removed
-
-### Transport Abstraction
-
-The MCP server core is transport-agnostic:
-- **stdio**: Used for local development and testing
-- **HTTP**: Used for Docker deployment
-- Both transports use the same tool handlers and validation logic
-
-## 🧪 Development
-
-### Project Setup
-
-```bash
-# Clone the repository
-git clone <repository-url>
-cd virtual_hardware_laboratory
-
-# Install dependencies
-pnpm install
-
-# Build the project
-pnpm build
-```
-
-### Running Tests
-
-```bash
-# Run all tests
-pnpm test
-
-# Run specific test suite
-pnpm test tests/mcp/server.test.ts
-
-# Run with coverage
-pnpm test --coverage
-```
-
-### Local Development Workflow
-
-1. **Make changes** to source code in `src/`
-2. **Run tests** to validate: `pnpm test`
-3. **Build** the project: `pnpm build`
-4. **Test locally** with stdio: `pnpm run dev`
-5. **Test Docker build**: `docker build -t vhl-library .`
-6. **Test Docker run**: `docker run -p 8080:8080 vhl-library`
-
-### Adding New Tools
-
-To add a new MCP tool:
-
-1. Create tool handler in `src/mcp/tools/`
-2. Define input schema and response type
-3. Implement validation logic
-4. Register in `src/mcp/server.ts`:
-   - Add to `ListToolsRequestSchema` handler
-   - Add to `CallToolRequestSchema` dispatcher
-5. Add tests in `tests/mcp/`
-
-### Code Style
-
-- TypeScript strict mode enabled
-- ES modules (ESM) throughout
-- Async/await for asynchronous operations
-- Comprehensive error handling
-
-## 🐛 Troubleshooting
-
-### Common Issues
-
-#### "MCP stdio server cannot run in TTY mode"
-
-**Cause**: Running the server directly in a terminal with stdio transport.
-
-**Solution**: Either:
-- Use HTTP transport: `VHL_TRANSPORT=http pnpm start`
-- Run via MCP client that pipes stdin/stdout
-- Use Docker deployment
-
-#### Port Already in Use
-
-**Cause**: Port 8080 is occupied by another service.
-
-**Solution**:
-```bash
-# Check what's using the port
-lsof -i :8080
-
-# Use a different port
-docker run -p 9090:8080 -e PORT=8080 vhl-library
-```
-
-#### Component Validation Fails
-
-**Cause**: TypeScript compilation errors or missing dependencies.
-
-**Solution**: Check the error messages in the response:
-```typescript
-{
-  "success": false,
-  "errors": [
-    "Imported footprint not found in library: custom.kicad_mod. Please upload it first."
-  ]
-}
-```
-
-Add dependencies first, then retry.
-
-#### Docker Container Won't Start
-
-**Cause**: Various issues (port conflict, build failure, etc.)
-
-**Solution**:
-```bash
-# Check container logs
-docker logs vhl-library
-
-# Check container status
-docker ps -a
-
-# Rebuild image
-docker-compose build --no-cache
-docker-compose up
-```
-
-#### Volume Data Lost
-
-**Cause**: Using anonymous volumes or removing named volumes.
-
-**Solution**: Always use named volumes in production:
-```yaml
-volumes:
-  vhl-lib:
-    driver: local
-```
-
-Backup regularly:
-```bash
-docker run --rm -v vhl-lib:/data -v $(pwd):/backup alpine \
-  tar czf /backup/vhl-backup.tar.gz -C /data .
-```
-
-### Debug Mode
-
-Enable verbose logging:
-
-```bash
-# Local
-DEBUG=* pnpm run dev
-
-# Docker
-docker run -e DEBUG=* -p 8080:8080 vhl-library
-```
-
-### Health Checks
-
-```bash
-# HTTP health endpoint
-curl http://localhost:8080/health
-
-# List tools
-curl -X POST http://localhost:8080/mcp \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-
-# Check Docker container health
-docker inspect vhl-library | grep Health
-```
-
-## 📚 Additional Resources
-
-- [Model Context Protocol (MCP) Documentation](https://modelcontextprotocol.io)
-- [tscircuit Documentation](https://docs.tscircuit.com)
-- [TypeScript Handbook](https://www.typescriptlang.org/docs/)
-- [Docker Documentation](https://docs.docker.com)
-
-## 📝 License
-
-[Your License Here]
-
-## 🤝 Contributing
-
-Contributions are welcome! Please:
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes with tests
-4. Submit a pull request
-
-## 📧 Support
-
-For issues and questions:
-- Open an issue on GitHub
-- Check existing documentation in `/docs`
-- Review test files for usage examples
+* **`root_master_archy`**: Top-level system orchestrator; owns system architecture intent and interfaces with human engineers.
+* **`<assembly>_archy`**: Lead Assembly Architect; owns top-level board SCUDs and assembly binding contracts (`.binding.pbtxt`).
+* **`<module>_archy`**: Module Lead & Cluster Orchestrator; owns module SCUDs and published boundary contracts (`.contract.pbtxt`).
+* **`librarian`**: Component procurement specialist; resolves parts to verified physical footprints (`components/*.tsx`).
+* **`ana`**: Analog and digital circuit designer; implements declarative `tscircuit` React components and executes the Tier 1 inner loop.
+* **`<assembly>_layout`**: PCB layout specialist; governs board outline dimensioning, critical macro placement, and Cypress autorouting.

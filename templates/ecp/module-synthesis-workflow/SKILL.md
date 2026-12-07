@@ -45,10 +45,11 @@ The `module-synthesis-workflow` capability package is the authoritative orchestr
 - **Cognitive Owner**: `archy` (Direct Execution)
 - **Input Space**:
   - `resources/` (System Boundary Document, Module Boundary Document, ASIC Datasheet, Reference Schematics)
-- **Objective**: Author the authoritative Shared Circuit Understanding Document `<module_name>.scud` using the **Hierarchy of Truth**:
-  1. *Boundary is Law*: Module boundary interfaces overrule all.
-  2. *Datasheet is Law*: Core ASIC electrical limits overrule reference designs.
-  3. *Reference Schematic is Baseline*: Starting point to adapt, prune, or augment.
+- **Objective**: Author the authoritative Shared Circuit Understanding Document `<module_name>.scud` and derive the executable boundary contract `<module_name>.contract.pbtxt` using the **VHL Hierarchy of Truth**:
+  1. *Physics & Datasheet are Immutable Law*: Silicon electrical thresholds, breakdown voltages, and thermal limits cannot be compromised by text assumptions.
+  2. *System Functional Intent is Governance*: The high-level functional role and isolation boundaries assigned to the module by Root Master Archy must be satisfied.
+  3. *Published Module Contract (.contract.pbtxt) is Executable Truth*: Formulated from SCUD netlist and component datasheets, the typed Protobuf contract governs all downstream assembly integration and verification gates.
+  4. *Reference Schematic is Baseline*: Conceptual circuit starting point to adapt, prune, or augment.
 - **Mandatory 5-Section SCUD Structure**:
   1. `1. Module Overview & System Context`: Purpose, functional blocks, external interfaces.
   2. `2. Architectural Deviations (Baseline vs Target)`: Explicitly itemize pruned evaluation artifacts and added isolation/interface blocks.
@@ -56,9 +57,10 @@ The `module-synthesis-workflow` capability package is the authoritative orchestr
   4. `4. Netlist Connectivity & Signal Flow`: Detailed netlist mapping internal ASIC pins to external module boundary ports.
   5. `5. Uncertainties, Assumptions & Confidence`: Explicit technical uncertainties (No Silent Inference rule).
 - **Definition of Done (DoD - Gate 1)**:
-  1. `<module_name>.scud` exists on disk under `<module_name>/Workspace/<module_name>.scud` (or module root).
-  2. All 5 mandatory sections are completely populated in exact order.
-  3. No unverified assumptions exist without explicit notation in Section 5.
+  1. `<module_name>.scud` exists on disk under `<module_name>/Workspace/<module_name>.scud` (or module root) with all 5 mandatory sections completely populated.
+  2. `<module_name>.contract.pbtxt` authored conforming to `idl/vhl/core/v1/module_contract.proto`.
+  3. Contract clears verification with zero errors via `.agents/skills/vhl-hardware-idl/tools/vhl_idl_verify <module_name>.contract.pbtxt`.
+  4. No unverified assumptions exist without explicit notation in Section 5.
 
 ---
 
@@ -138,8 +140,10 @@ Verification follows a strict **Two-Tier Control Loop**:
 When ANA notifies Archy:
 1. **On Success (`ACCEPT`)**:
    - Archy verifies compiled `circuit.json` output.
-   - Archy commits semantic operation `CIRCUIT_EVALUATION` to Git and records it in `.vhl/state.db` using `vhl-workspace-ops`.
-   - Module synthesis workflow is complete.
+   - Archy confirms alignment between TSX circuit ports and `<module_name>.contract.pbtxt` via `.agents/skills/vhl-hardware-idl/tools/vhl_idl_verify`.
+   - Archy re-exports living boundary documentation via `.agents/skills/vhl-hardware-idl/tools/vhl_idl_export_doc <module_name>.contract.pbtxt -o Workspace/resources/<module_name>-boundary.md`.
+   - Archy commits semantic operation to Git and records it in `.vhl/state.db` using `vhl-workspace-ops`.
+   - Archy reports module completion and submits `<module_name>.contract.pbtxt` to `root_master_archy` for assembly binding.
 
 2. **On Escalation from ANA**:
    Archy inspects ANA's error log and diagnostic classification:

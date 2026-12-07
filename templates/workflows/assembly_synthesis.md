@@ -18,13 +18,14 @@ For each top-level assembly (`<assembly>`), the root cluster operates a flat tri
 
 ## 2. Stage Gates & Definitions of Done (DoD)
 
-### Stage 1: System Boundary Ingestion & Inter-Cluster Coordination
+### Stage 1: System Intent Ingestion, Binding Synthesis & Inter-Cluster Coordination
 - **Assigned Peer**: `<assembly>_archy`
 - **Definition of Done**:
-  1. Top-level `<assembly>.scud` reflects complete system boundary requirements and inter-module pinouts.
-  2. Pinout agreements with peer module Archies verified via A2A peer dialing.
-  3. Top-level assembly binding `<assembly>.binding.pbtxt` clears all deterministic verification gates via `vhl_idl_verify` (zero electrical mismatches, zero power budget overruns, all galvanic domain crossings verified).
-  4. No ambiguous or silent inferences remain in Section 5.
+  1. Top-level `<assembly>.scud` reflects complete system architecture intent and inter-module pinouts.
+  2. Published module contracts (`<module>.contract.pbtxt`) ingested from constituent module clusters.
+  3. Top-level assembly binding `<assembly>.binding.pbtxt` authored and clears all deterministic verification gates via `vhl_idl_verify` (zero electrical mismatches, zero power budget overruns, all galvanic domain crossings verified).
+  4. Inter-module discrepancies reconciled with module Archies via A2A or escalated to `root_master_archy`.
+  5. No ambiguous or silent inferences remain in Section 5.
 
 ### Stage 2: Top-Level Assembly Wiring & Bus Routing
 - **Assigned Peer**: `<assembly>_ana`
