@@ -237,7 +237,40 @@ nets: {
 
 ---
 
-## 5. The Three-Tier Convergence & Self-Healing Control Loops
+## 5. The Compiler Invariant: ECAD as a Pluggable Target Architecture
+
+To the casual observer, VHL might appear to be a framework for generating TypeScript circuit code. 
+
+Those familiar with compiler design will recognize a deeper architecture:
+
+```text
+┌────────────────────────────────────────────────────────────────────────┐
+│               HARDWARE INTERMEDIATE REPRESENTATION (HIR)               │
+│                                                                        │
+│   System Intent ──► SCUD Reasoning ──► Typed Contracts & Bindings     │
+│   (Mermaid AST)     (Design Intent)    (.pbtxt Physics Invariants)     │
+└───────────────────────────────────┬────────────────────────────────────┘
+                                    │ Emits into Pluggable Backends
+        ┌───────────────────────────┼───────────────────────────┐
+        ▼                           ▼                           ▼
+[Backend: tscircuit]       [Backend: KiCad]            [Backend: SPICE]
+- ANA writes TSX           - ANA writes S-expressions  - ANA writes subcircuits
+- Cypress autoroutes       - KiCad CLI runs DRC        - ngspice simulates AC/DC
+- Emits Circuit JSON       - Emits Gerbers / ODB++     - Emits Transient waveforms
+```
+
+**Artifacts 1 through 4 represent the immutable Frontend and Intermediate Representation (IR) of the hardware.** They encode the laws of physics, electrical envelopes, power DAG budgets, and domain isolation boundaries. They are completely decoupled from, and agnostic to, any drawing tool.
+
+Artifact 5 is simply target codegen:
+* The schematic tool is not where hardware intellect resides. It is merely the backend code generator laying down geometry.
+* To target KiCad, Altium, Cadence, or SPICE instead of `tscircuit`, **not a single upstream artifact changes**. System Intent, SCUDs, `.contract.pbtxt`, and `.binding.pbtxt` remain 100% frozen.
+* Only the leaf worker (`ana`) retargets its emission syntax, and the linter (`circuit_evaluator`) swaps its DRC binary.
+
+*The drawing tool has been decoupled from the engineering intellect.*
+
+---
+
+## 6. The Three-Tier Convergence & Self-Healing Control Loops
 
 To guarantee rapid convergence and prevent infinite autonomous agent loops, VHL bounds error recovery across three explicit tiers:
 
@@ -284,7 +317,7 @@ To guarantee rapid convergence and prevent infinite autonomous agent loops, VHL 
 
 ---
 
-## 6. The Deterministic Verification Gates (`vhl-hardware-idl`)
+## 7. The Deterministic Verification Gates (`vhl-hardware-idl`)
 
 VHL provides a standalone, deterministic physical verification engine:
 ```bash
@@ -305,7 +338,7 @@ Compiles `.contract.pbtxt` machine contracts directly into formatted NASA/IEEE-s
 
 ---
 
-## 7. Collaborative Multi-Agent Network (MESH Protocol)
+## 8. Collaborative Multi-Agent Network (MESH Protocol)
 
 VHL operates on the **MESH Agent2Agent (A2A)** protocol, where specialized agents communicate via typed JSON-RPC turns over local HTTP daemons:
 

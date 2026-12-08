@@ -28,16 +28,19 @@
 7. /home/vivekv/Documents/Virtual-Hardware-Laboratory/vhl_backend/src/workspace/clusterScaffolding.ts: Separation of concerns - Split this file by separating concerns. We should not attach system prompts directly inside the code. Instead lets keep dedicated files. Similarly, for the list of ECPs, lets keep a json file. This way, we separate data from code.
 **DONE**
 
-# Next tasks 
-## Priority 1:
-1. Interface contracts
+
+
+8. Interface contracts
   - Current system boundary document and boundary alignment document contain high level picture of the boundaries. Exact port/pin mapping for each boundary layer is not visible in the system boundary document
-  - Based on 
-2. Assembly creation
+  - Completed: Instead of markdown interface contract, we prepared protobuf based interface and system binding contracts. .pbtxt files are human readable and compilable at the same time. Protobuf is the best candidate for cross system boundary interfaces. We adapted it to hardware domain. We've a deterministic physical verification engine(`vhl-hardware-idl`) built on top of protobuf. We could do this because, we could construct an ontology for hardware interfaces.
+
+# Next tasks 
+## Priority 1:   
+1. Assembly creation
   - **Assembly view**: Add functionality to observe assemblies from vhl front end. 
   - Agents: No need to expose agent chat boxes for layout and ana agents for assemblies. Simply expose archy agent of all available assemblies. User should be allowed to communicate with only archy agents of assemblies. Later, we will introduce system architect, who will supervise all the assembly archies. For now, user act as system architect. 
   
-3. Assembly board specification 
+2. Assembly board specification 
   - Decision on the board size for `power circuit` and `control circuit`
   - Approach to update positions of components without invoking respective module agents; Layout agent has complete freedom to modify PCB x,y positions of any module components. Module owners may provide constraints, instructions and guidances on placement, but authority is given to layout agent.
 
