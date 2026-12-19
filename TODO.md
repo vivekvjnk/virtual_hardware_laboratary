@@ -41,7 +41,7 @@
 # Next tasks
 
 - Immediate continuation: Use existing user project directory, pull latest changes. Try to deploy the .agents contents using `mesh deploy`. Continue the project from where we left off : **Successfully completed**
-- Due to missing state.db file, VHL webui doesn't load the project properly. `mesh deploy` and `mesh archive` are working as expected. But, due to missing state.db, we can't load module view or assembly view.
+- Due to missing state.db file, VHL webui doesn't load the project properly. `mesh deploy` and `mesh archive` are working as expected. But, due to missing state.db, we can't load module view or assembly view : **Completed**
   - First, add functionality to generate state.db from git repo of user project. Check if there are any commits or code modifications focusing on this aspect. I suspect, we've explored this dimension before. : **Successfully completed** (Implemented `generateStateDb` / `generateStateDbForProject` in `VHLWorkspaceManager` and integrated into `VHLWebUI`. Reconstructs `project_modules` with both `WORKER` modules and `ASSEMBLY` modules, auto-populates `project_settings`, indexes `module_resources`, parses Git commits into `artifact_snapshots`, `artifact_changes`, and `semantic_operations`. On-demand generation triggered when `state.db` is missing).
 
 - Then setup Assembly view in VHL webui. Think of the minimum setup required to close the `layout agent` loop. Don't put too much effort on setting up the webui view for Assembly circuits. Simply reuse the approach we followed for modules. Focus more on providing detailed view of the PCB layout with dimensions for the `layout agent`.
@@ -57,7 +57,7 @@
 
 1. Assembly creation
 
-- **Assembly view**: Add functionality to observe assemblies from vhl front end.
+- **Assembly view**: Add functionality to observe assemblies from vhl front end : **Completed**
 - Agents: No need to expose agent chat boxes for layout and ana agents for assemblies. Simply expose archy agent of all available assemblies. User should be allowed to communicate with only archy agents of assemblies. Later, we will introduce system architect, who will supervise all the assembly archies. For now, user act as system architect.
 **NOTE**: Current assembly discovery code under `scaffoldRootCluster` method is outdated. It simply checks if there are any .scud files or .tsx files directly under the root worktree, if any found, simply assume they are assemblies. Under feat/user_project_refactor branch of VHL, we have already initiated standardization for user project directory hierarchy. There will be dedicated directories for modules and assemblies in the repo root with this new approach. We should adopt this hierarchy.  
 

@@ -20,7 +20,9 @@ const DEFAULT_ECP_CONFIG: ClusterEcpConfig = {
     "vhl-workspace-ops"
   ],
   placementEcps: [
+    "assembly-synthesis-workflow",
     "circuit-json-analysis",
+    "critical-component-placer",
     "circuitjson-bookshelf-converter",
     "cypress-pcb-placer",
     "vhl-circuit-evaluator",

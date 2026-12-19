@@ -178,6 +178,8 @@ class CircuitJSONMatrixConverter:
             os.makedirs(output_dir)
 
         def is_fixed(comp):
+            if comp.get("is_fixed") or comp.get("do_not_place") or comp.get("position_mode") == "fixed":
+                return True
             meta = comp.get("_courtyard_meta")
             if meta:
                 w, h = meta["w_cy"], meta["h_cy"]
@@ -469,7 +471,11 @@ class CircuitJSONMatrixConverter:
 
     def _apply_placement_updates(self, data: List[Dict], new_positions: Dict[str, tuple], M_bs_to_json: np.ndarray) -> List[Dict]:
         pcb_comps = [obj for obj in data if obj.get("type") in ["pcb_component", "schematic_component"]]
-        updated_comps = [c for c in pcb_comps if (c.get("pcb_component_id") or c.get("schematic_component_id")) in new_positions]
+        updated_comps = [
+            c for c in pcb_comps 
+            if (c.get("pcb_component_id") or c.get("schematic_component_id")) in new_positions
+            and not (c.get("is_fixed") or c.get("do_not_place"))
+        ]
         
         if not updated_comps:
             return data
