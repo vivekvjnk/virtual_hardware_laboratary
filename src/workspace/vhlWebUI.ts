@@ -144,7 +144,13 @@ export class VHLWebUI {
       return [];
     }
 
-    const projectDir = path.isAbsolute(project_id) ? project_id : path.join(this.workspaceDir, project_id);
+    const projectDir = path.isAbsolute(project_id)
+      ? project_id
+      : (this.workspaceManager.project_root && path.basename(this.workspaceManager.project_root) === project_id)
+        ? this.workspaceManager.project_root
+        : (getProjectState().project_root_dir && path.basename(getProjectState().project_root_dir!) === project_id)
+          ? getProjectState().project_root_dir!
+          : path.join(this.workspaceDir, project_id);
     const dbPath = path.join(projectDir, '.vhl', 'state.db');
 
     if (!existsSync(dbPath)) {
@@ -425,39 +431,99 @@ export class VHLWebUI {
           return res.status(404).send({ error: `Main circuit file not found: ${err.message}` });
         }
 
-        // Read imports directory if it exists
-        const candidateImportsDirs = [
-          path.join(wt, 'imports'),
-          path.join(wt, moduleName, 'imports'),
-          path.join(wt, moduleName, 'Workspace', 'imports'),
-          path.join(wt, 'modules', moduleName, 'imports'),
-          path.join(wt, 'assemblies', moduleName, 'imports'),
-          path.join(this.workspaceDir, projectId, 'root', 'modules', moduleName, 'imports'),
-          path.join(this.workspaceDir, projectId, 'root', 'assemblies', moduleName, 'imports'),
-          path.join(this.workspaceDir, projectId, 'root', 'imports'),
-          path.join(this.workspaceDir, projectId, 'imports')
+        // Standardized imports directory: check module/assembly imports first, fallback to root central imports
+        const projectRoot = this.workspaceManager.project_root ||
+          (path.isAbsolute(projectId) ? projectId : path.join(this.workspaceDir, projectId));
+        const moduleImportsDir = path.join(path.dirname(mainFilePath), 'imports');
+        const centralImportsDir = path.join(projectRoot, 'root', 'imports');
+        const importsDir = existsSync(moduleImportsDir)
+          ? moduleImportsDir
+          : existsSync(centralImportsDir)
+            ? centralImportsDir
+            : null;
+
+        if (importsDir) {
+          try {
+            const files = await fs.readdir(importsDir);
+            for (const file of files) {
+              const filePath = path.join(importsDir, file);
+              const stat = await fs.stat(filePath);
+              if (stat.isFile() && (file.endsWith('.tsx') || file.endsWith('.ts'))) {
+                const content = await fs.readFile(filePath, 'utf-8');
+                fsMap[`./imports/${file}`] = content;
+                fsMap[`imports/${file}`] = content;
+              }
+            }
+          } catch (err: any) {
+            console.warn(`[VHLWebUI] Imports directory error in ${importsDir}: ${err.message}`);
+          }
+        }
+
+        // Load all project submodules and their local imports into fsMap
+        // for top-level assemblies and inter-module composition
+        const candidateModulesDirs = [
+          path.join(projectRoot, 'root', 'modules'),
+          path.join(projectRoot, 'modules'),
+          path.join(wt, 'modules')
         ];
 
-        for (const importsDir of candidateImportsDirs) {
-          if (existsSync(importsDir)) {
-            try {
-              const files = await fs.readdir(importsDir);
-              for (const file of files) {
-                const filePath = path.join(importsDir, file);
-                const stat = await fs.stat(filePath);
-                if (stat.isFile()) {
-                  // Only include tsx/ts files
-                  if (file.endsWith('.tsx') || file.endsWith('.ts')) {
-                    const content = await fs.readFile(filePath, 'utf-8');
-                    fsMap[`./imports/${file}`] = content;
+        for (const modsDir of candidateModulesDirs) {
+          if (!existsSync(modsDir)) continue;
+          try {
+            const modEntries = await fs.readdir(modsDir, { withFileTypes: true });
+            for (const entry of modEntries) {
+              if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+              const subModName = entry.name;
+              const subModFile = path.join(modsDir, subModName, `${subModName}.tsx`);
+              if (existsSync(subModFile)) {
+                const subModContent = await fs.readFile(subModFile, 'utf-8');
+
+                // Map across all standardized and legacy import specifier patterns.
+                // NOTE: Every fsMap key MUST end in a valid extension (.tsx / .ts).
+                // Extensionless imports are resolved by @tscircuit/eval by probing available extensions.
+                // Adding an extensionless key to fsMap causes runframe to fail with "Unsupported file extension".
+                const aliasKeys = [
+                  `modules/${subModName}/${subModName}.tsx`,
+                  `./modules/${subModName}/${subModName}.tsx`,
+                  `../../modules/${subModName}/${subModName}.tsx`,
+                  `${subModName}/Workspace/${subModName}.tsx`,
+                  `./${subModName}/Workspace/${subModName}.tsx`,
+                  `../../${subModName}/Workspace/${subModName}.tsx`,
+                  `${subModName}/${subModName}.tsx`,
+                  `./${subModName}/${subModName}.tsx`,
+                  `${subModName}.tsx`,
+                  `./${subModName}.tsx`
+                ];
+
+                for (const k of aliasKeys) {
+                  if (!fsMap[k]) {
+                    fsMap[k] = subModContent;
                   }
                 }
+
+                // Also map submodule-level imports into subfolder imports namespaces
+                const subModImportsDir = path.join(modsDir, subModName, 'imports');
+                if (existsSync(subModImportsDir)) {
+                  try {
+                    const importFiles = await fs.readdir(subModImportsDir);
+                    for (const f of importFiles) {
+                      if (f.endsWith('.tsx') || f.endsWith('.ts')) {
+                        const impContent = await fs.readFile(path.join(subModImportsDir, f), 'utf-8');
+                        fsMap[`./imports/${f}`] = impContent;
+                        fsMap[`imports/${f}`] = impContent;
+                        fsMap[`modules/${subModName}/imports/${f}`] = impContent;
+                        fsMap[`./modules/${subModName}/imports/${f}`] = impContent;
+                        fsMap[`${subModName}/Workspace/imports/${f}`] = impContent;
+                        fsMap[`./${subModName}/Workspace/imports/${f}`] = impContent;
+                        fsMap[`${subModName}/imports/${f}`] = impContent;
+                        fsMap[`./${subModName}/imports/${f}`] = impContent;
+                      }
+                    }
+                  } catch {}
+                }
               }
-            } catch (err: any) {
-              console.warn(`[VHLWebUI] Imports directory error in ${importsDir}: ${err.message}`);
             }
-            break;
-          }
+          } catch {}
         }
         res.status(200).send(fsMap);
       } catch (err: any) {
@@ -702,7 +768,14 @@ export class VHLWebUI {
 
 
     app.get('/api/project-state', async (req, res) => {
-      const state = { ...getProjectState() };
+      const state: any = { ...getProjectState() };
+
+      // Supply frontend-expected compatibility fields for ProjectStateView.tsx
+      state.backend_status = state.backend_status || (state.project_id ? 'initialized' : 'Offline');
+      state.runtime_status = state.runtime_status || (state.project_id ? 'initialized' : 'Offline');
+      state.workspace_root = state.workspace_root || state.project_root_dir || state.project_root || this.workspaceDir;
+      state.is_synthesizable = state.synthesis_status?.is_synthesizable ?? true;
+      state.is_synthesis_completed = state.synthesis_status?.is_synthesis_completed ?? false;
 
       // If project is loaded, try to fetch recent artifacts from DB
       if (state.project_id && state.project_root_dir) {
@@ -737,6 +810,17 @@ export class VHLWebUI {
                         LIMIT 10
                     `);
           state.artifacts = artifacts;
+
+          const completedSetting = await db.get(
+            "SELECT setting_value FROM project_settings WHERE setting_key LIKE '%.is_synthesis_completed' AND setting_value = 'true'"
+          );
+          if (completedSetting) {
+            state.is_synthesis_completed = true;
+            if (state.synthesis_status) {
+              state.synthesis_status.is_synthesis_completed = true;
+            }
+          }
+
           await db.close();
         } catch (err) {
           console.warn(`[VHLWebUI] Could not fetch artifacts from DB: ${err}`);
@@ -846,7 +930,11 @@ export class VHLWebUI {
       }
       console.log(`[VHLWebUI] Loading project ${project_id}`);
 
-      let projectPath = path.isAbsolute(project_id) ? project_id : path.join(this.workspaceDir, project_id);
+      let projectPath = path.isAbsolute(project_id)
+        ? project_id
+        : (this.workspaceManager.project_root && path.basename(this.workspaceManager.project_root) === project_id)
+          ? this.workspaceManager.project_root
+          : path.join(this.workspaceDir, project_id);
 
       if (!existsSync(projectPath)) {
         return res.status(404).send({ error: `Project directory not found: ${project_id}` });
