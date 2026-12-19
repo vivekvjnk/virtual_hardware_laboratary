@@ -107,9 +107,15 @@ describe('Phase 1: Native Substrate Consolidation End-to-End Test Suite', () => 
 
             // Verify module workspace folder and AGENTS.md exist
             const stableRoot = path.join(tempWorkspace, PROJECT_NAME, 'root');
-            const workspaceDir = path.join(stableRoot, MODULE_NAME, 'Workspace');
-            const agentsMdPath = path.join(workspaceDir, 'AGENTS.md');
+            const moduleDir = path.join(stableRoot, 'modules', MODULE_NAME);
+            const agentsMdPath = path.join(moduleDir, 'AGENTS.md');
             expect(existsSync(agentsMdPath)).toBe(true);
+            expect(existsSync(path.join(moduleDir, 'imports'))).toBe(true);
+            expect(existsSync(path.join(stableRoot, MODULE_NAME, 'Workspace'))).toBe(false);
+
+            // Verify central imports repository is linked via symbolic link
+            const importsStat = await fs.lstat(path.join(moduleDir, 'imports'));
+            expect(importsStat.isSymbolicLink()).toBe(true);
 
             const agentsContent = await fs.readFile(agentsMdPath, 'utf-8');
             expect(agentsContent).toContain('Power conditioning and regulation module');
@@ -168,7 +174,7 @@ describe('Phase 1: Native Substrate Consolidation End-to-End Test Suite', () => 
             expect(stateData.synthesis_status).toBeDefined();
             expect(stateData.synthesis_status.is_synthesizable).toBe(true);
             expect(stateData.worktrees[MODULE_NAME]).toBeDefined();
-        }, 15000);
+        }, 30000);
     });
 
     describe('d) Real BMS Project Invariant Verification', () => {

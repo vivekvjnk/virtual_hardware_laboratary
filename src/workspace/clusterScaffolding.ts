@@ -130,6 +130,19 @@ export async function scaffoldRootCluster(
     resolvedAssemblies = assemblies;
   } else {
     const discovered = new Set<string>();
+    // Check standardized assemblies/ directory first
+    const assembliesDir = path.join(rootWorktreePath, "assemblies");
+    if (existsSync(assembliesDir)) {
+      try {
+        const entries = await fs.readdir(assembliesDir, { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.isDirectory() && !entry.name.startsWith(".")) {
+            discovered.add(entry.name);
+          }
+        }
+      } catch {}
+    }
+
     if (existsSync(rootWorktreePath)) {
       try {
         const entries = await fs.readdir(rootWorktreePath, { withFileTypes: true });
@@ -138,6 +151,9 @@ export async function scaffoldRootCluster(
             const name = entry.name;
             if (name.endsWith(".scud")) {
               discovered.add(name.slice(0, -5));
+            } else if (name.endsWith(".binding.pbtxt")) {
+              const base = name.slice(0, -14);
+              if (base && base !== "index" && base !== "system-boundary") discovered.add(base);
             } else if (name.endsWith(".circuit.tsx")) {
               const base = name.slice(0, -12);
               if (base && base !== "index") discovered.add(base);

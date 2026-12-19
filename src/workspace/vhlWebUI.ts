@@ -46,31 +46,19 @@ export async function isValidVhlProject(
                                  existsSync(path.join(rootWorktree, "tscircuit.config.json"));
         const rootEntries = await fs.readdir(rootWorktree).catch(() => []);
         const hasAssemblyArtifacts = rootEntries.some(f => f.endsWith(".scud") || f.endsWith(".circuit.tsx") || f.endsWith(".tsx"));
-        if (hasSystemBoundary || hasCircuitConfig || hasAssemblyArtifacts) {
+        const hasModulesOrAssemblies = existsSync(path.join(rootWorktree, "modules")) ||
+                                       existsSync(path.join(rootWorktree, "assemblies"));
+        if (hasSystemBoundary || hasCircuitConfig || hasAssemblyArtifacts || hasModulesOrAssemblies) {
           return { valid: true };
         }
       }
     } catch {}
   }
 
-  // 3. Nested / Legacy Multi-worktree structure: contains '<projectId>_root' or any '*_root' directory with .vhl/state.db
-  const projectRootDir = path.join(projectPath, `${projectId}_root`);
-  if (existsSync(path.join(projectRootDir, ".vhl", "state.db"))) {
-    return { valid: true };
-  }
-
   try {
     const entries = await fs.readdir(projectPath, { withFileTypes: true });
 
-    for (const entry of entries) {
-      if (entry.isDirectory() && entry.name.endsWith("_root")) {
-        if (existsSync(path.join(projectPath, entry.name, ".vhl", "state.db"))) {
-          return { valid: true };
-        }
-      }
-    }
-
-    // 4. Universal standardized layout at project root: system-boundary.md, or modules/ or assemblies/
+    // 3. Universal standardized layout at project root: system-boundary.md, or modules/ or assemblies/
     if (existsSync(path.join(projectPath, "system-boundary.md"))) {
       return { valid: true };
     }
@@ -87,7 +75,7 @@ export async function isValidVhlProject(
       if (asmEntries.length > 0) return { valid: true };
     }
 
-    // 5. Standalone / direct VHL project: contains .git AND circuit markers at project root
+    // 4. Standalone / direct VHL project: contains .git AND circuit markers at project root
     const gitDir = path.join(projectPath, ".git");
     if (existsSync(gitDir)) {
       if (
@@ -160,7 +148,21 @@ export class VHLWebUI {
     const dbPath = path.join(projectDir, '.vhl', 'state.db');
 
     if (!existsSync(dbPath)) {
-      console.warn(`[VHLWebUI] state.db not found for project ${project_id} at ${dbPath}`);
+      const hasGit = existsSync(path.join(projectDir, ".git")) || existsSync(path.join(projectDir, "root", ".git"));
+      if (hasGit) {
+        console.log(`[VHLWebUI] state.db not found for project ${project_id} at ${dbPath}, generating from git repository...`);
+        try {
+          await this.workspaceManager.generateStateDbForProject(projectDir);
+        } catch (err: any) {
+          console.warn(`[VHLWebUI] Failed to generate state.db for ${project_id}:`, err.message);
+        }
+      } else {
+        console.warn(`[VHLWebUI] state.db not found for project ${project_id} at ${dbPath}`);
+        return [];
+      }
+    }
+
+    if (!existsSync(dbPath)) {
       return [];
     }
 
@@ -170,7 +172,12 @@ export class VHLWebUI {
         filename: dbPath,
         driver: sqlite3.Database
       });
-      const modules: { module_name: string }[] = await db.all('SELECT module_name FROM project_modules');
+      const tableInfo = await db.all("PRAGMA table_info(project_modules)");
+      const hasStatus = tableInfo.some((c: any) => c.name === "status");
+      const query = hasStatus
+        ? "SELECT module_name FROM project_modules WHERE status IS NULL OR status = 'ACTIVE'"
+        : "SELECT module_name FROM project_modules";
+      const modules: { module_name: string }[] = await db.all(query);
       await db.close();
       return modules.map((m: { module_name: string }) => m.module_name);
     } catch (err: any) {
@@ -192,8 +199,11 @@ export class VHLWebUI {
       path.join(worktreePath, 'dist', 'circuit.json'),
       path.join(worktreePath, 'dist', module_name, 'circuit.json'),
       path.join(worktreePath, 'modules', module_name, 'circuit.json'),
+      path.join(worktreePath, 'assemblies', module_name, 'circuit.json'),
       path.join(worktreePath, module_name, 'Workspace', 'circuit.json'),
       path.join(projectRoot, 'modules', module_name, 'circuit.json'),
+      path.join(projectRoot, 'assemblies', module_name, 'circuit.json'),
+      path.join(projectRoot, `${module_name}.circuit.json`),
       path.join(projectRoot, 'dist', module_name, 'circuit.json')
     ];
 
@@ -359,15 +369,28 @@ export class VHLWebUI {
                    path.join(this.workspaceManager.project_root || '', moduleName);
         const candidateMainFiles = [
           path.join(wt, `${moduleName}.tsx`),
+          path.join(wt, `${moduleName.replace(/_/g, '-')}.tsx`),
+          path.join(wt, `${moduleName.replace(/-/g, '_')}.tsx`),
           path.join(wt, moduleName, `${moduleName}.tsx`),
           path.join(wt, moduleName, 'Workspace', `${moduleName}.tsx`),
           path.join(wt, 'modules', moduleName, `${moduleName}.tsx`),
+          path.join(wt, 'assemblies', moduleName, `${moduleName}.tsx`),
+          path.join(wt, 'assemblies', moduleName, `${moduleName.replace(/_/g, '-')}.tsx`),
+          path.join(wt, 'assemblies', moduleName, `${moduleName.replace(/-/g, '_')}.tsx`),
           path.join(wt, 'Workspace', `${moduleName}.tsx`),
           path.join(this.workspaceDir, projectId, moduleName, `${moduleName}.tsx`),
           path.join(this.workspaceDir, projectId, moduleName, moduleName, `${moduleName}.tsx`),
           path.join(this.workspaceDir, projectId, moduleName, moduleName, 'Workspace', `${moduleName}.tsx`),
           path.join(this.workspaceDir, projectId, 'root', `${moduleName}.tsx`),
-          path.join(this.workspaceDir, projectId, `${moduleName}.tsx`)
+          path.join(this.workspaceDir, projectId, 'root', `${moduleName.replace(/_/g, '-')}.tsx`),
+          path.join(this.workspaceDir, projectId, 'root', `${moduleName.replace(/-/g, '_')}.tsx`),
+          path.join(this.workspaceDir, projectId, 'root', 'modules', moduleName, `${moduleName}.tsx`),
+          path.join(this.workspaceDir, projectId, 'root', 'assemblies', moduleName, `${moduleName}.tsx`),
+          path.join(this.workspaceDir, projectId, 'modules', moduleName, `${moduleName}.tsx`),
+          path.join(this.workspaceDir, projectId, 'assemblies', moduleName, `${moduleName}.tsx`),
+          path.join(this.workspaceDir, projectId, `${moduleName}.tsx`),
+          path.join(this.workspaceDir, projectId, `${moduleName.replace(/_/g, '-')}.tsx`),
+          path.join(this.workspaceDir, projectId, `${moduleName.replace(/-/g, '_')}.tsx`)
         ];
 
         let mainFilePath: string | null = null;
@@ -408,6 +431,9 @@ export class VHLWebUI {
           path.join(wt, moduleName, 'imports'),
           path.join(wt, moduleName, 'Workspace', 'imports'),
           path.join(wt, 'modules', moduleName, 'imports'),
+          path.join(wt, 'assemblies', moduleName, 'imports'),
+          path.join(this.workspaceDir, projectId, 'root', 'modules', moduleName, 'imports'),
+          path.join(this.workspaceDir, projectId, 'root', 'assemblies', moduleName, 'imports'),
           path.join(this.workspaceDir, projectId, 'root', 'imports'),
           path.join(this.workspaceDir, projectId, 'imports')
         ];
@@ -478,18 +504,11 @@ export class VHLWebUI {
           project.status = 'Available';
           let dbPath = path.join(projectPath, '.vhl', 'state.db');
           if (!existsSync(dbPath)) {
-            const nestedDb = path.join(projectPath, `${project.id}_root`, '.vhl', 'state.db');
-            if (existsSync(nestedDb)) {
-              dbPath = nestedDb;
-            } else {
-              const customEntries = await fs.readdir(projectPath, { withFileTypes: true }).catch(() => []);
-              const customRoot = customEntries.find(e => e.isDirectory() && e.name.endsWith('_root'));
-              if (customRoot) {
-                const customDb = path.join(projectPath, customRoot.name, '.vhl', 'state.db');
-                if (existsSync(customDb)) {
-                  dbPath = customDb;
-                }
-              }
+            const hasGit = existsSync(path.join(projectPath, ".git")) || existsSync(path.join(projectPath, "root", ".git"));
+            if (hasGit && project.isValid) {
+              try {
+                await this.workspaceManager.generateStateDbForProject(projectPath);
+              } catch (e: any) {}
             }
           }
 
@@ -687,7 +706,15 @@ export class VHLWebUI {
 
       // If project is loaded, try to fetch recent artifacts from DB
       if (state.project_id && state.project_root_dir) {
-        const dbPath = path.join(state.project_root_dir, '.vhl', 'state.db');
+        let dbPath = path.join(state.project_root_dir, '.vhl', 'state.db');
+        if (!existsSync(dbPath)) {
+          const hasGit = existsSync(path.join(state.project_root_dir, ".git")) || existsSync(path.join(state.project_root_dir, "root", ".git"));
+          if (hasGit) {
+            try {
+              await this.workspaceManager.generateStateDbForProject(state.project_root_dir);
+            } catch (e: any) {}
+          }
+        }
         try {
           await fs.access(dbPath);
           const db = await open({
@@ -836,9 +863,9 @@ export class VHLWebUI {
       }
 
       try {
-        const projectRoot = await this.workspaceManager.loadProject(project_id);
-        const worktrees = await this.workspaceManager.setupWorktrees(project_id);
-        const info = await this.workspaceManager.getWorkspaceInfo(project_id);
+        const projectRoot = await this.workspaceManager.loadProject(projectPath);
+        const worktrees = await this.workspaceManager.setupWorktrees(projectPath);
+        const info = await this.workspaceManager.getWorkspaceInfo(projectPath);
 
         await this.clusterSupervisor.generateClusterRoster(project_id, projectRoot, worktrees);
         const startedClusters = await this.clusterSupervisor.startAllClusters();

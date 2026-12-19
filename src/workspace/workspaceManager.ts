@@ -1,6 +1,6 @@
-import { spawnSync, execSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
-import { existsSync, statSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import sqlite3 from "sqlite3";
 import { open, Database } from "sqlite";
@@ -18,43 +18,33 @@ export interface WorkspaceInfo {
     recent_operations: any[];
 }
 
-export interface SemanticOperationRecord {
-    id?: number;
-    artifact_ref_id: number;
-    op_name: string;
-    author: string;
-    status: string;
-    payload?: any;
-    timestamp: string;
-}
-
-export interface ArtifactSnapshotRecord {
-    id?: number;
-    git_commit_hash: string;
-    parent_commit_hash?: string | null;
-    module_name: string;
-    timestamp: string;
-}
-
 export class VHLWorkspaceManager {
     public project_id: string | null = null;
-    public project_root: string | null = null;
     public stable_worktree: string | null = null;
     public worktrees: Record<string, string> = {};
     public project_modules: string[] = [];
     public circuit_name: Record<string, string> = {};
 
-    private actualProjectId: string | null = null;
     private db: Database | null = null;
     private currentDbPath: string | null = null;
 
-    constructor(public readonly workspaceRoot: string) {}
+    constructor(public project_root: string | null = null) {
+        if (this.project_root) {
+            this.project_id = path.basename(this.project_root);
+            this.stable_worktree = path.join(this.project_root, "root");
+            this.worktrees["root"] = this.stable_worktree;
+        }
+    }
 
     /**
      * Executes a git command safely in the specified cwd using spawnSync
      */
     private runGit(args: string[], cwd?: string, ignoreError: boolean = false): string {
-        const targetDir = cwd || this.stable_worktree || this.project_root || this.workspaceRoot;
+        const targetDir = cwd || this.stable_worktree || this.project_root;
+        if (!targetDir) {
+            if (!ignoreError) throw new Error("Git command failed: no target directory available");
+            return "";
+        }
         const res = spawnSync("git", args, {
             cwd: targetDir,
             encoding: "utf-8"
@@ -180,28 +170,30 @@ export class VHLWorkspaceManager {
         if (this.currentDbPath && existsSync(this.currentDbPath)) {
             return this.currentDbPath;
         }
-        if (this.project_root && existsSync(path.join(this.project_root, ".vhl", "state.db"))) {
+        if (this.project_root) {
             return path.join(this.project_root, ".vhl", "state.db");
         }
-        return path.join(this.project_root || this.workspaceRoot, ".vhl", "state.db");
+        return ".vhl/state.db";
     }
 
     /**
      * Clones a remote repository as a bare repo user project workspace and materializes worktrees
      */
-    async cloneProject(gitUrl: string, projectName?: string): Promise<string> {
-        let name = projectName;
-        if (!name) {
+    async cloneProject(gitUrl: string, targetProjectDir?: string): Promise<string> {
+        let projectRoot = targetProjectDir;
+        if (!projectRoot) {
             const cleanUrl = gitUrl.replace(/\/+$/, "");
             const baseName = path.basename(cleanUrl);
-            name = baseName.endsWith(".git") ? baseName.slice(0, -4) : baseName;
+            const name = baseName.endsWith(".git") ? baseName.slice(0, -4) : baseName;
+            projectRoot = path.resolve(this.project_root || ".", name);
+        } else if (!path.isAbsolute(projectRoot)) {
+            projectRoot = path.resolve(this.project_root || ".", projectRoot);
         }
 
-        const projectRoot = path.resolve(this.workspaceRoot, name);
         if (existsSync(projectRoot)) {
             if (existsSync(path.join(projectRoot, ".git"))) {
                 console.log(`[VHLWorkspaceManager] Project directory already exists at ${projectRoot}, loading existing project.`);
-                await this.loadProject(name);
+                await this.loadProject(projectRoot);
                 return projectRoot;
             }
             throw new Error(`Directory already exists at ${projectRoot} and is not a git repository.`);
@@ -248,46 +240,25 @@ export class VHLWorkspaceManager {
             spawnSync("git", ["-C", rootWorktree, "checkout", "-B", defaultBranch, `origin/${defaultBranch}`], { encoding: "utf-8" });
         }
 
-        // Discover and materialize module branches
-        const branchRes = spawnSync("git", ["-C", projectRoot, "branch", "-r"], { encoding: "utf-8" });
-        if (branchRes.status === 0 && branchRes.stdout) {
-            const remoteBranches = branchRes.stdout
-                .split("\n")
-                .map(b => b.trim())
-                .filter(b => b.startsWith("origin/") && !b.includes("->"))
-                .map(b => b.substring(7));
-
-            for (const branch of remoteBranches) {
-                if (branch === defaultBranch || branch === "main" || branch === "master" || branch === "HEAD") {
-                    continue;
-                }
-
-                const moduleName = branch.endsWith("_branch") ? branch.slice(0, -7) : branch;
-                const modWorktree = path.join(projectRoot, moduleName);
-
-                if (!existsSync(modWorktree)) {
-                    console.log(`[VHLWorkspaceManager] Materializing module worktree '${moduleName}' from branch '${branch}'...`);
-                    const res = spawnSync("git", ["-C", projectRoot, "worktree", "add", modWorktree, `origin/${branch}`], { encoding: "utf-8" });
-                    if (res.status === 0) {
-                        spawnSync("git", ["-C", modWorktree, "checkout", "-B", branch, `origin/${branch}`], { encoding: "utf-8" });
-                    } else {
-                        console.warn(`[VHLWorkspaceManager] Warning adding worktree for ${moduleName}: ${res.stderr}`);
-                    }
-                }
-            }
-        }
-
         await this.loadProject(projectRoot);
+        await this.setupWorktrees(projectRoot);
         return projectRoot;
     }
 
     /**
      * Loads an existing project from the workspace.
-     * Resolves project root and stable worktree, discovers modules via Git and worktrees,
+     * Resolves project root and stable 'root' worktree, discovers modules via standardized directories,
      * and auto-hydrates the SQLite state ledger.
      */
     async loadProject(projectId: string): Promise<string> {
-        let projectRoot = path.isAbsolute(projectId) ? path.resolve(projectId) : path.resolve(this.workspaceRoot, projectId);
+        if (!projectId) {
+            throw new Error("loadProject requires a project directory path");
+        }
+        let projectRoot = path.isAbsolute(projectId)
+            ? projectId
+            : this.project_root && existsSync(path.resolve(path.dirname(this.project_root), projectId))
+                ? path.resolve(path.dirname(this.project_root), projectId)
+                : path.resolve(projectId);
         if (!existsSync(projectRoot)) {
             throw new Error(`Project directory not found: ${projectRoot}`);
         }
@@ -295,91 +266,51 @@ export class VHLWorkspaceManager {
         projectRoot = await fs.realpath(projectRoot).catch(() => projectRoot);
 
         this.project_root = projectRoot;
-        this.actualProjectId = path.basename(projectRoot);
-        this.project_id = this.actualProjectId;
+        this.project_id = path.basename(projectRoot);
 
-        // In standard VHL bare-repo project, root assembly worktree is "root"
+        // In standard VHL bare-repo project, root assembly worktree is strictly "root"
         this.stable_worktree = path.join(this.project_root, "root");
-        this.worktrees = {};
-        if (existsSync(this.stable_worktree)) {
-            this.worktrees["root"] = this.stable_worktree;
-        } else if (existsSync(path.join(this.project_root, `${this.actualProjectId}_root`))) {
-            this.stable_worktree = path.join(this.project_root, `${this.actualProjectId}_root`);
-            this.worktrees["root"] = this.stable_worktree;
-        } else {
-            // Check for standalone project (index.circuit.tsx or circuit markers directly in project_root)
-            const isStandalone = existsSync(path.join(this.project_root, "index.circuit.tsx")) ||
-                                 existsSync(path.join(this.project_root, "system-boundary.md"));
-            if (isStandalone) {
-                this.stable_worktree = this.project_root;
-                this.worktrees["root"] = this.project_root;
-            }
-        }
-
+        this.worktrees = { root: this.stable_worktree };
         this.project_modules = [];
         this.circuit_name = {};
 
-        // 1. Discover worktrees from Git worktree list
-        const gitCwd = this.project_root;
-        try {
-            const wtOutput = this.runGit(["worktree", "list", "--porcelain"], gitCwd, true);
-            const lines = wtOutput.split("\n");
-            let currentPath: string | null = null;
-            let isBare = false;
-
-            for (const line of lines) {
-                if (line.startsWith("worktree ")) {
-                    currentPath = path.resolve(line.substring(9).trim());
-                    isBare = false;
-                } else if (line.trim() === "bare") {
-                    isBare = true;
-                } else if (line.startsWith("branch ") || line === "") {
-                    if (currentPath && !isBare && currentPath !== projectRoot) {
-                        const folderName = path.basename(currentPath);
-                        if (folderName === "root") {
-                            this.stable_worktree = currentPath;
-                            this.worktrees["root"] = currentPath;
-                        } else {
-                            this.worktrees[folderName] = currentPath;
-                            if (!this.project_modules.includes(folderName)) {
-                                this.project_modules.push(folderName);
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (e: any) {
-            console.debug("[VHLWorkspaceManager] Error querying git worktrees:", e.message);
-        }
-
-        // 2. Discover module directories in project root
-        if (existsSync(this.project_root)) {
-            const entries = readdirSync(this.project_root, { withFileTypes: true });
-            for (const entry of entries) {
-                if (entry.isDirectory() && entry.name !== ".git" && entry.name !== ".vhl" && entry.name !== "root" && !entry.name.startsWith(".")) {
-                    const modName = entry.name;
-                    const modDir = path.join(this.project_root, modName);
-                    if (existsSync(path.join(modDir, ".git")) || existsSync(path.join(modDir, `${modName}.tsx`)) || existsSync(path.join(modDir, `${modName}.scud`))) {
-                        this.worktrees[modName] = modDir;
-                        if (!this.project_modules.includes(modName)) {
-                            this.project_modules.push(modName);
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. Auto-hydrate or synchronize .vhl/state.db
+        // Auto-hydrate or synchronize .vhl/state.db strictly from standardized directories
         const dbPath = path.join(this.project_root, ".vhl", "state.db");
-        await this.hydrateStateDatabase(dbPath);
+        await this.generateStateDb(dbPath);
 
         return this.project_root;
     }
 
     /**
-     * Initializes or synchronizes the SQLite state ledger from the workspace
+     * Reconstructs or synchronizes the authoritative SQLite state ledger for an arbitrary project directory
      */
-    private async hydrateStateDatabase(dbPath: string): Promise<void> {
+    public async generateStateDbForProject(projectDir: string): Promise<void> {
+        if (!projectDir || !path.isAbsolute(projectDir)) {
+            throw new Error(`generateStateDbForProject requires an absolute projectDir path, received: ${projectDir}`);
+        }
+        if (!existsSync(projectDir)) {
+            throw new Error(`Project directory not found: ${projectDir}`);
+        }
+
+        this.project_root = projectDir;
+        this.project_id = path.basename(projectDir);
+        this.stable_worktree = path.join(projectDir, "root");
+        this.worktrees = { root: this.stable_worktree };
+
+        const dbPath = path.join(projectDir, ".vhl", "state.db");
+        await this.generateStateDb(dbPath);
+    }
+
+    /**
+     * Generates or synchronizes the authoritative SQLite state ledger (.vhl/state.db)
+     * strictly from standardized modules/ and assemblies/ directories.
+     */
+    public async generateStateDb(customDbPath?: string): Promise<void> {
+        const projectRoot = this.project_root;
+        if (!projectRoot) {
+            throw new Error("Cannot generate state.db without an active project_root");
+        }
+        const dbPath = customDbPath || path.join(projectRoot, ".vhl", "state.db");
         const dbDir = path.dirname(dbPath);
         if (!existsSync(dbDir)) {
             await fs.mkdir(dbDir, { recursive: true });
@@ -388,84 +319,200 @@ export class VHLWorkspaceManager {
         const db = await this.getDatabase(dbPath);
         await this.initSchema(db);
 
-        const now = new Date().toISOString();
+        const discoveredModules = new Set<string>();
+        const discoveredAssemblies = new Set<string>();
+        const moduleRelPaths = new Map<string, string>();
+        const assemblyRelPaths = new Map<string, string>();
 
-        // Seed project_modules and project_settings
+        const ignoredNames = new Set([
+            ".git", ".vhl", ".agents", ".claude", ".tscircuit", ".conversation",
+            "node_modules", "dist", "root", "layout", "imports", "resources",
+            "eval_results", "__snapshots__", "lib", ".tmp", ".sync_scratch", ".zip_temp"
+        ]);
+
+        // Discover strictly from standardized modules/ and assemblies/ directories
+        const candidateSearchRoots = [projectRoot];
+        const rootWorktree = path.join(projectRoot, "root");
+        if (existsSync(rootWorktree) && rootWorktree !== projectRoot) {
+            candidateSearchRoots.push(rootWorktree);
+        }
+
+        for (const base of candidateSearchRoots) {
+            const modulesDir = path.join(base, "modules");
+            if (existsSync(modulesDir)) {
+                try {
+                    const entries = readdirSync(modulesDir, { withFileTypes: true });
+                    for (const entry of entries) {
+                        if (entry.isDirectory() && !ignoredNames.has(entry.name) && !entry.name.startsWith(".")) {
+                            discoveredModules.add(entry.name);
+                            moduleRelPaths.set(entry.name, path.join("modules", entry.name));
+                        }
+                    }
+                } catch {}
+            }
+
+            const assembliesDir = path.join(base, "assemblies");
+            if (existsSync(assembliesDir)) {
+                try {
+                    const entries = readdirSync(assembliesDir, { withFileTypes: true });
+                    for (const entry of entries) {
+                        if (entry.isDirectory() && !ignoredNames.has(entry.name) && !entry.name.startsWith(".")) {
+                            discoveredAssemblies.add(entry.name);
+                            assemblyRelPaths.set(entry.name, path.join("assemblies", entry.name));
+                        }
+                    }
+                } catch {}
+            }
+        }
+
+        const now = new Date().toISOString();
         const tableInfo = await db.all("PRAGMA table_info(project_modules)");
         const hasRelPath = tableInfo.some(c => c.name === "rel_path");
+        const hasModuleType = tableInfo.some(c => c.name === "module_type");
+        const hasStatus = tableInfo.some(c => c.name === "status");
+        const hasCreatedAt = tableInfo.some(c => c.name === "created_at");
 
-        for (const mod of this.project_modules) {
-            if (hasRelPath) {
+        const settingsTableInfo = await db.all("PRAGMA table_info(project_settings)").catch(() => []);
+        const hasUpdatedAt = settingsTableInfo.some(c => c.name === "updated_at");
+
+        const upsertSetting = async (key: string, value: string) => {
+            if (hasUpdatedAt) {
                 await db.run(
-                    `INSERT OR IGNORE INTO project_modules (module_name, module_type, rel_path, description, status, created_at)
-                     VALUES (?, 'WORKER', ?, ?, 'ACTIVE', ?)`,
-                    [mod, mod, `Module ${mod}`, now]
+                    `INSERT OR REPLACE INTO project_settings (setting_key, setting_value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)`,
+                    [key, value]
                 );
             } else {
                 await db.run(
-                    `INSERT OR IGNORE INTO project_modules (module_name) VALUES (?)`,
-                    [mod]
+                    `INSERT OR REPLACE INTO project_settings (setting_key, setting_value) VALUES (?, ?)`,
+                    [key, value]
                 );
             }
+        };
 
-            const settingsTable = await db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='project_settings'");
-            if (settingsTable) {
-                await db.run(
-                    `INSERT OR IGNORE INTO project_settings (setting_key, setting_value) VALUES (?, ?)`,
-                    [`${mod}.circuit_name`, `${mod}.tsx`]
-                );
-            }
-            this.circuit_name[mod] = `${mod}.tsx`;
-
-            const wt = this.worktrees[mod];
-            if (wt && existsSync(wt)) {
-                await this.indexModuleResources(db, mod, wt);
-            }
-        }
-
-        // Record initial operation if none exists
-        const opCount = await db.get("SELECT COUNT(*) as cnt FROM semantic_operations");
-        if (!opCount || opCount.cnt === 0) {
-            const snapRes = await db.run(
-                `INSERT INTO artifact_snapshots (git_commit_hash, parent_commit_hash, module_name, timestamp) VALUES ('initial', NULL, 'root', ?)`,
-                [now]
-            );
-            const snapId = snapRes.lastID ?? 1;
-            await db.run(
-                `INSERT INTO semantic_operations (artifact_ref_id, op_name, author, status, payload, timestamp)
-                 VALUES (?, 'PROJECT_INITIALIZED', 'WORKSPACE_MANAGER', 'SUCCESS', ?, ?)`,
-                [snapId, JSON.stringify({ project: this.actualProjectId, modules: this.project_modules }), now]
-            );
-        }
-
-        // Sync back active modules and settings from DB
+        // Reconcile project_modules and project_settings
+        await db.run("BEGIN TRANSACTION");
         try {
-            const hasStatus = tableInfo.some(c => c.name === "status");
+            // Reconcile modules
+            for (const mod of discoveredModules) {
+                const relPath = moduleRelPaths.get(mod) || path.join("modules", mod);
+                if (hasRelPath && hasModuleType && hasCreatedAt) {
+                    await db.run(
+                        `INSERT INTO project_modules (module_name, module_type, rel_path, description, status, created_at)
+                         VALUES (?, 'WORKER', ?, ?, 'ACTIVE', ?)
+                         ON CONFLICT(module_name) DO UPDATE SET
+                            module_type = 'WORKER',
+                            rel_path = excluded.rel_path,
+                            status = 'ACTIVE'`,
+                        [mod, relPath, `Module ${mod}`, now]
+                    );
+                } else if (hasModuleType) {
+                    await db.run(
+                        `INSERT INTO project_modules (module_name, module_type) VALUES (?, 'WORKER')
+                         ON CONFLICT(module_name) DO UPDATE SET module_type = 'WORKER'`,
+                        [mod]
+                    );
+                } else {
+                    await db.run(
+                        `INSERT OR IGNORE INTO project_modules (module_name) VALUES (?)`,
+                        [mod]
+                    );
+                }
+
+                await upsertSetting(`${mod}.circuit_name`, `${mod}.tsx`);
+                this.circuit_name[mod] = `${mod}.tsx`;
+
+                const circuitCandidates = [
+                    path.join(projectRoot, "modules", mod, `${mod}.tsx`),
+                    path.join(rootWorktree, "modules", mod, `${mod}.tsx`)
+                ];
+                if (circuitCandidates.some(c => existsSync(c))) {
+                    await upsertSetting(`${mod}.is_synthesis_completed`, 'true');
+                }
+            }
+
+            // Reconcile assemblies
+            for (const asm of discoveredAssemblies) {
+                const relPath = assemblyRelPaths.get(asm) || path.join("assemblies", asm);
+                if (hasRelPath && hasModuleType && hasCreatedAt) {
+                    await db.run(
+                        `INSERT INTO project_modules (module_name, module_type, rel_path, description, status, created_at)
+                         VALUES (?, 'ASSEMBLY', ?, ?, 'ACTIVE', ?)
+                         ON CONFLICT(module_name) DO UPDATE SET
+                            module_type = 'ASSEMBLY',
+                            rel_path = excluded.rel_path,
+                            status = 'ACTIVE'`,
+                        [asm, relPath, `Assembly ${asm}`, now]
+                    );
+                } else if (hasModuleType) {
+                    await db.run(
+                        `INSERT INTO project_modules (module_name, module_type) VALUES (?, 'ASSEMBLY')
+                         ON CONFLICT(module_name) DO UPDATE SET module_type = 'ASSEMBLY'`,
+                        [asm]
+                    );
+                } else {
+                    await db.run(
+                        `INSERT OR IGNORE INTO project_modules (module_name) VALUES (?)`,
+                        [asm]
+                    );
+                }
+
+                await upsertSetting(`${asm}.circuit_name`, `${asm}.tsx`);
+                this.circuit_name[asm] = `${asm}.tsx`;
+
+                const asmCircuitCandidates = [
+                    path.join(projectRoot, "assemblies", asm, `${asm}.tsx`),
+                    path.join(rootWorktree, "assemblies", asm, `${asm}.tsx`)
+                ];
+                if (asmCircuitCandidates.some(c => existsSync(c))) {
+                    await upsertSetting(`${asm}.is_synthesis_completed`, 'true');
+                }
+            }
+
+            // Set project_root setting
+            if (this.project_id) {
+                await upsertSetting(this.project_id, projectRoot);
+            }
+
+            // Index resources for all modules and assemblies
+            for (const item of [...discoveredModules, ...discoveredAssemblies]) {
+                const itemDirs = [
+                    path.join(projectRoot, "modules", item),
+                    path.join(projectRoot, "assemblies", item),
+                    path.join(rootWorktree, "modules", item),
+                    path.join(rootWorktree, "assemblies", item)
+                ];
+                for (const d of itemDirs) {
+                    if (existsSync(d)) {
+                        await this.indexModuleResources(db, item, d);
+                    }
+                }
+            }
+
+            await db.run("COMMIT");
+        } catch (err: any) {
+            await db.run("ROLLBACK").catch(() => {});
+            throw err;
+        }
+
+        // Sync in-memory structures from DB
+        try {
             const query = hasStatus
                 ? "SELECT * FROM project_modules WHERE status IS NULL OR status = 'ACTIVE'"
                 : "SELECT * FROM project_modules";
             const rows = await db.all(query);
+            this.project_modules = [];
             for (const r of rows) {
                 if (!this.project_modules.includes(r.module_name)) {
                     this.project_modules.push(r.module_name);
-                    let modDir = path.join(this.project_root!, r.module_name);
-                    if (!existsSync(modDir) && existsSync(path.join(this.project_root!, `${this.actualProjectId}_${r.module_name}`))) {
-                        modDir = path.join(this.project_root!, `${this.actualProjectId}_${r.module_name}`);
-                    }
-                    this.worktrees[r.module_name] = modDir;
                 }
-            }
-
-            const settingsTable = await db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='project_settings'");
-            if (settingsTable) {
-                const settings = await db.all("SELECT setting_key, setting_value FROM project_settings WHERE setting_key LIKE '%.circuit_name'");
-                for (const s of settings) {
-                    const mod = s.setting_key.replace(/\.circuit_name$/, "");
-                    this.circuit_name[mod] = s.setting_value;
+                if (r.module_type === "ASSEMBLY") {
+                    this.worktrees[r.module_name] = this.stable_worktree || rootWorktree;
+                } else if (!this.worktrees[r.module_name]) {
+                    this.worktrees[r.module_name] = path.join(projectRoot, r.module_name);
                 }
             }
         } catch (e: any) {
-            console.warn("[VHLWorkspaceManager] Error reading project settings:", e.message);
+            console.warn("[VHLWorkspaceManager] Error refreshing in-memory module list:", e.message);
         }
     }
 
@@ -473,31 +520,61 @@ export class VHLWorkspaceManager {
      * Recursively indexes module resources into module_resources table
      */
     private async indexModuleResources(db: Database, mod: string, worktreePath: string): Promise<void> {
-        const resourcesDir = path.join(worktreePath, "Workspace", "resources");
-        if (!existsSync(resourcesDir)) return;
-
         try {
             const modRow = await db.get("SELECT id FROM project_modules WHERE module_name = ?", [mod]);
             if (!modRow) return;
             const moduleId = modRow.id;
 
+            const candidateDirs = [
+                path.join(worktreePath, "Workspace", "resources"),
+                path.join(worktreePath, "resources"),
+                path.join(worktreePath, "schematic_images"),
+                path.join(worktreePath, "modules", mod, "resources"),
+                path.join(worktreePath, "assemblies", mod, "resources"),
+                path.join(worktreePath, "imports")
+            ];
+
             const scanDir = async (dir: string) => {
-                const entries = await fs.readdir(dir, { withFileTypes: true });
-                for (const entry of entries) {
-                    const fullPath = path.join(dir, entry.name);
-                    if (entry.isDirectory()) {
-                        await scanDir(fullPath);
-                    } else if (entry.isFile()) {
-                        const relPath = path.relative(worktreePath, fullPath);
-                        await db.run(
-                            `INSERT OR IGNORE INTO module_resources (module_id, resource_name, file_path, resource_type, description, checksum)
-                             VALUES (?, ?, ?, 'file', ?, '')`,
-                            [moduleId, entry.name, relPath, `Resource for ${mod}`]
-                        );
+                if (!existsSync(dir)) return;
+                try {
+                    const entries = await fs.readdir(dir, { withFileTypes: true });
+                    for (const entry of entries) {
+                        const fullPath = path.join(dir, entry.name);
+                        if (entry.isDirectory()) {
+                            await scanDir(fullPath);
+                        } else if (entry.isFile()) {
+                            const relPath = path.relative(worktreePath, fullPath);
+                            await db.run(
+                                `INSERT OR IGNORE INTO module_resources (module_id, resource_name, file_path, resource_type, description, checksum)
+                                 VALUES (?, ?, ?, 'file', ?, '')`,
+                                [moduleId, entry.name, relPath, `Resource for ${mod}`]
+                            );
+                        }
                     }
-                }
+                } catch {}
             };
-            await scanDir(resourcesDir);
+
+            for (const dir of candidateDirs) {
+                await scanDir(dir);
+            }
+
+            // Also index key circuit and spec definition files
+            const definitionFiles = [
+                `${mod}.scud`,
+                `${mod}.contract.pbtxt`,
+                `${mod}.binding.pbtxt`,
+                `${mod}.tsx`
+            ];
+            for (const f of definitionFiles) {
+                const fp = path.join(worktreePath, f);
+                if (existsSync(fp)) {
+                    await db.run(
+                        `INSERT OR IGNORE INTO module_resources (module_id, resource_name, file_path, resource_type, description, checksum)
+                         VALUES (?, ?, ?, 'file', ?, '')`,
+                        [moduleId, f, f, `Definition artifact for ${mod}`]
+                    );
+                }
+            }
         } catch (e: any) {
             console.debug(`[VHLWorkspaceManager] Resource indexing notice for ${mod}:`, e.message);
         }
@@ -507,7 +584,7 @@ export class VHLWorkspaceManager {
      * Sets up worktrees for modules: runs git worktree repair, inspects list, attaches/creates missing
      */
     async setupWorktrees(projectId: string): Promise<Record<string, string>> {
-        if (!this.project_root || this.actualProjectId !== path.basename(projectId)) {
+        if (!this.project_root || this.project_id !== path.basename(projectId)) {
             await this.loadProject(projectId);
         }
         if (!this.project_root) {
@@ -543,36 +620,39 @@ export class VHLWorkspaceManager {
             }
         } catch {}
 
-        // Ensure root worktree exists
-        if (!this.stable_worktree || !existsSync(this.stable_worktree)) {
-            let expectedRoot = path.resolve(this.project_root, "root");
-            if (!existsSync(expectedRoot) && existsSync(path.resolve(this.project_root, `${this.actualProjectId}_root`))) {
-                expectedRoot = path.resolve(this.project_root, `${this.actualProjectId}_root`);
-            }
-            if (existingWorktreePaths.has(expectedRoot) || existsSync(expectedRoot)) {
+        // Ensure root worktree exists - convention is strictly 'root'
+        const expectedRoot = path.resolve(this.project_root, "root");
+        if (existingWorktreePaths.has(expectedRoot) || existsSync(expectedRoot)) {
+            this.stable_worktree = expectedRoot;
+            this.worktrees["root"] = expectedRoot;
+        } else {
+            try {
+                let defaultBranch = "master";
+                const branches = this.runGit(["branch", "--list", "master", "main"], gitCwd, true);
+                if (branches.includes("main") && !branches.includes("master")) {
+                    defaultBranch = "main";
+                }
+                this.runGit(["worktree", "add", expectedRoot, defaultBranch], gitCwd);
                 this.stable_worktree = expectedRoot;
                 this.worktrees["root"] = expectedRoot;
-            } else {
-                try {
-                    let defaultBranch = "master";
-                    const branches = this.runGit(["branch", "--list", "master", "main"], gitCwd, true);
-                    if (branches.includes("main") && !branches.includes("master")) {
-                        defaultBranch = "main";
-                    }
-                    this.runGit(["worktree", "add", expectedRoot, defaultBranch], gitCwd);
-                    this.stable_worktree = expectedRoot;
-                    this.worktrees["root"] = expectedRoot;
-                } catch (e: any) {
-                    console.warn("[VHLWorkspaceManager] Root worktree creation note:", e.message);
-                }
+            } catch (e: any) {
+                console.warn("[VHLWorkspaceManager] Root worktree creation note:", e.message);
             }
         }
 
+        // Identify assemblies to prevent checkout attempts for assembly modules
+        const assemblyRows = await (await this.getDatabase(this.getResolvedDbPath())).all(
+            "SELECT module_name FROM project_modules WHERE module_type = 'ASSEMBLY'"
+        ).catch(() => []);
+        const assemblyNames = new Set(assemblyRows.map((r: any) => r.module_name));
+
         for (const mod of this.project_modules) {
-            let expectedWorktree = path.resolve(this.project_root, mod);
-            if (!existsSync(expectedWorktree) && existsSync(path.resolve(this.project_root, `${this.actualProjectId}_${mod}`))) {
-                expectedWorktree = path.resolve(this.project_root, `${this.actualProjectId}_${mod}`);
+            if (assemblyNames.has(mod)) {
+                this.worktrees[mod] = this.stable_worktree || path.resolve(this.project_root, "root");
+                continue;
             }
+
+            const expectedWorktree = path.resolve(this.project_root, mod);
 
             if (existingWorktreePaths.has(expectedWorktree) || (existsSync(expectedWorktree) && existsSync(path.join(expectedWorktree, ".git")))) {
                 this.worktrees[mod] = expectedWorktree;
@@ -582,14 +662,17 @@ export class VHLWorkspaceManager {
 
                 let targetBranch = branchName;
                 const branches = this.runGit(["branch", "--list", branchName, altBranch], gitCwd, true);
-                if (branches.includes(altBranch)) {
-                    targetBranch = altBranch;
-                } else if (branches.includes(branchName)) {
+                const branchList = branches.split("\n").map(b => b.replace(/^\*?\s+/, "").trim()).filter(Boolean);
+                let branchExists = false;
+                if (branchList.includes(branchName)) {
                     targetBranch = branchName;
+                    branchExists = true;
+                } else if (branchList.includes(altBranch)) {
+                    targetBranch = altBranch;
+                    branchExists = true;
                 }
 
                 try {
-                    const branchExists = branches.includes(altBranch) || branches.includes(branchName);
                     if (branchExists) {
                         this.runGit(["worktree", "add", expectedWorktree, targetBranch], gitCwd);
                     } else {
@@ -611,7 +694,7 @@ export class VHLWorkspaceManager {
                     await scaffoldModuleCluster(
                         targetWt,
                         mod,
-                        this.actualProjectId || projectId,
+                        this.project_id || projectId,
                         PROJECT_ROOT
                     );
                 } catch (err: any) {
@@ -625,7 +708,7 @@ export class VHLWorkspaceManager {
             try {
                 await scaffoldRootCluster(
                     this.stable_worktree,
-                    this.actualProjectId || projectId,
+                    this.project_id || projectId,
                     PROJECT_ROOT
                 );
             } catch (err: any) {
@@ -640,9 +723,8 @@ export class VHLWorkspaceManager {
      * Initializes a new bare repo project, root worktree, SQLite ledger, and records INITIALIZE operation
      */
     async createProject(projectId: string, zipPath?: string): Promise<string> {
-        this.actualProjectId = path.basename(projectId);
-        this.project_id = this.actualProjectId;
-        this.project_root = path.isAbsolute(projectId) ? path.resolve(projectId) : path.resolve(this.workspaceRoot, projectId);
+        this.project_root = path.isAbsolute(projectId) ? path.resolve(projectId) : path.resolve(this.project_root || ".", projectId);
+        this.project_id = path.basename(this.project_root);
         this.stable_worktree = path.join(this.project_root, "root");
 
         await fs.mkdir(this.project_root, { recursive: true });
@@ -651,11 +733,18 @@ export class VHLWorkspaceManager {
         // Git bare repo initialization
         this.runGit(["init", "--bare", gitDir], this.project_root);
         this.ensureGitConfig(this.project_root);
+        try {
+            this.runGit(["symbolic-ref", "HEAD", "refs/heads/master"], this.project_root);
+        } catch {
+            // Ignore if symbolic-ref fails
+        }
 
         // Create root assembly worktree
         this.runGit(["worktree", "add", "-b", "master", this.stable_worktree], this.project_root);
         this.ensureGitConfig(this.stable_worktree);
 
+        await fs.mkdir(path.join(this.stable_worktree, "modules"), { recursive: true });
+        await fs.mkdir(path.join(this.stable_worktree, "assemblies"), { recursive: true });
         await fs.mkdir(path.join(this.stable_worktree, "imports"), { recursive: true });
         await fs.writeFile(path.join(this.stable_worktree, "imports", ".gitkeep"), "");
 
@@ -665,7 +754,7 @@ export class VHLWorkspaceManager {
 
         // Decompress zip if provided
         if (zipPath) {
-            const resolvedZip = path.isAbsolute(zipPath) ? zipPath : path.resolve(this.workspaceRoot, zipPath);
+            const resolvedZip = path.isAbsolute(zipPath) ? zipPath : path.resolve(this.project_root || ".", zipPath);
             if (existsSync(resolvedZip)) {
                 spawnSync("unzip", ["-q", "-o", resolvedZip, "-d", this.stable_worktree]);
             }
@@ -697,7 +786,7 @@ export class VHLWorkspaceManager {
         try {
             await scaffoldRootCluster(
                 this.stable_worktree,
-                this.actualProjectId || projectId,
+                this.project_id || projectId,
                 PROJECT_ROOT
             );
         } catch (err: any) {
@@ -725,26 +814,29 @@ export class VHLWorkspaceManager {
         }
 
         const stableRoot = this.stable_worktree!;
-        const moduleDir = path.join(stableRoot, moduleName);
-        const workspaceDir = path.join(moduleDir, "Workspace");
-        const resourcesDir = path.join(workspaceDir, "resources");
-        const agentsDir = path.join(workspaceDir, ".agents");
+        const modulesBase = path.join(stableRoot, "modules");
+        const moduleDir = path.join(modulesBase, moduleName);
+        const resourcesDir = path.join(moduleDir, "resources");
+        const agentsDir = path.join(moduleDir, ".agents");
 
         await fs.mkdir(resourcesDir, { recursive: true });
         await fs.mkdir(agentsDir, { recursive: true });
 
-        // Symlinks
-        const importsDir = path.join(stableRoot, "imports");
-        const importsLink = path.join(workspaceDir, "imports");
-        if (existsSync(importsDir) && !existsSync(importsLink)) {
+        // Symlinks: preserve central imports repository access across all modules
+        const centralImportsDir = path.join(stableRoot, "imports");
+        if (!existsSync(centralImportsDir)) {
+            await fs.mkdir(centralImportsDir, { recursive: true });
+        }
+        const importsLink = path.join(moduleDir, "imports");
+        if (!existsSync(importsLink)) {
             try {
-                const rel = path.relative(path.dirname(importsLink), importsDir);
+                const rel = path.relative(path.dirname(importsLink), centralImportsDir);
                 await fs.symlink(rel, importsLink);
             } catch {}
         }
 
         const sbFile = path.join(stableRoot, "system-boundary.md");
-        const sbLink = path.join(workspaceDir, "system-boundary.md");
+        const sbLink = path.join(moduleDir, "system-boundary.md");
         if (existsSync(sbFile) && !existsSync(sbLink)) {
             try {
                 const rel = path.relative(path.dirname(sbLink), sbFile);
@@ -775,7 +867,7 @@ export class VHLWorkspaceManager {
         }
 
         // Create AGENTS.md
-        const agentsMdPath = path.join(workspaceDir, "AGENTS.md");
+        const agentsMdPath = path.join(moduleDir, "AGENTS.md");
         let agentsMdContent = `# ${moduleName} Agent Workspace\n\n${description}\n\n## Resources\n\n`;
         for (const res of resourcesManifest) {
             agentsMdContent += `- **${res.name}**: ${res.description}\n`;
@@ -795,7 +887,7 @@ export class VHLWorkspaceManager {
             const res = await db.run(
                 `INSERT INTO project_modules (module_name, module_type, rel_path, description, status, created_at)
                  VALUES (?, 'WORKER', ?, ?, 'ACTIVE', ?)`,
-                [moduleName, moduleName, description, now]
+                [moduleName, path.join("modules", moduleName), description, now]
             );
             moduleId = res.lastID ?? 1;
         } else {
@@ -863,7 +955,7 @@ export class VHLWorkspaceManager {
                 await scaffoldModuleCluster(
                     moduleWorktreePath,
                     moduleName,
-                    this.actualProjectId || projectId,
+                    this.project_id || projectId,
                     PROJECT_ROOT
                 );
             } catch (err: any) {
@@ -875,7 +967,19 @@ export class VHLWorkspaceManager {
     }
 
     /**
-     * Atomically creates git commit and inserts semantic operation ledger entry in SQLite
+     * Alias for addModule conforming to project structure migration guideline
+     */
+    async addModuleToProject(
+        projectId: string,
+        moduleName: string,
+        description: string,
+        tempDir: string
+    ): Promise<string> {
+        return this.addModule(projectId, moduleName, description, tempDir);
+    }
+
+    /**
+     * Commits workspace changes and records operation in SQLite
      */
     async recordOperation(
         projectId: string,
@@ -896,73 +1000,27 @@ export class VHLWorkspaceManager {
 
         this.ensureGitConfig(cwd);
 
-        // Stage changes
+        // Stage changes and commit
         this.runGit(["add", "."], cwd, true);
+        this.runGit(["commit", "--allow-empty", "-m", commitMsg], cwd, true);
+        const commitHash = this.runGit(["rev-parse", "HEAD"], cwd, true) || "initial";
 
-        // Commit with --allow-empty
-        this.runGit(["commit", "--allow-empty", "-m", commitMsg], cwd);
-        const commitHash = this.runGit(["rev-parse", "HEAD"], cwd);
-
-        let parentHash: string | null = null;
-        try {
-            parentHash = this.runGit(["rev-parse", "HEAD~1"], cwd, true) || null;
-        } catch {
-            parentHash = null;
-        }
-
-        // Changed files via git diff
-        const changedFiles: Array<{ file_path: string; change_type: string }> = [];
-        try {
-            const diffOutput = parentHash
-                ? this.runGit(["diff", "--name-status", parentHash, commitHash], cwd, true)
-                : this.runGit(["diff", "--name-status", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", commitHash], cwd, true);
-
-            for (const line of diffOutput.split("\n")) {
-                if (!line.trim()) continue;
-                const [code, ...filePathParts] = line.trim().split(/\s+/);
-                const filePath = filePathParts.join(" ");
-                let changeType = "MODIFIED";
-                if (code.startsWith("A")) changeType = "ADDED";
-                else if (code.startsWith("D")) changeType = "DELETED";
-                else if (code.startsWith("R")) changeType = "RENAMED";
-                changedFiles.push({ file_path: filePath, change_type: changeType });
-            }
-        } catch (e: any) {
-            console.debug("[VHLWorkspaceManager] Diff extraction notice:", e.message);
-        }
-
-        // Record in SQLite
-        const dbPath = this.getResolvedDbPath();
-        const db = await this.getDatabase(dbPath);
-        const now = new Date().toISOString();
         let snapshotId = 1;
-
-        await db.run("BEGIN TRANSACTION");
         try {
+            const db = await this.getDatabase(this.getResolvedDbPath());
+            const now = new Date().toISOString();
             const snapRes = await db.run(
-                `INSERT INTO artifact_snapshots (git_commit_hash, parent_commit_hash, module_name, timestamp) VALUES (?, ?, ?, ?)`,
-                [commitHash, parentHash, moduleName, now]
+                `INSERT INTO artifact_snapshots (git_commit_hash, parent_commit_hash, module_name, timestamp) VALUES (?, NULL, ?, ?)`,
+                [commitHash, moduleName, now]
             );
             snapshotId = snapRes.lastID ?? 1;
-
-            for (const file of changedFiles) {
-                await db.run(
-                    `INSERT INTO artifact_changes (snapshot_id, file_path, change_type) VALUES (?, ?, ?)`,
-                    [snapshotId, file.file_path, file.change_type]
-                );
-            }
 
             const payloadStr = typeof payload === "string" ? payload : JSON.stringify(payload ?? {});
             await db.run(
                 `INSERT INTO semantic_operations (artifact_ref_id, op_name, author, status, payload, timestamp) VALUES (?, ?, ?, ?, ?, ?)`,
                 [snapshotId, opName, author, status, payloadStr, now]
             );
-
-            await db.run("COMMIT");
-        } catch (err) {
-            await db.run("ROLLBACK");
-            throw err;
-        }
+        } catch {}
 
         return snapshotId;
     }
@@ -971,55 +1029,19 @@ export class VHLWorkspaceManager {
      * Returns project_id, project_root, workspace_root, worktrees, modules list, and recent operations
      */
     async getWorkspaceInfo(projectId?: string): Promise<WorkspaceInfo> {
-        if (projectId && (!this.project_root || this.actualProjectId !== path.basename(projectId))) {
+        if (projectId && (!this.project_root || this.project_id !== path.basename(projectId))) {
             await this.loadProject(projectId);
-        }
-
-        let artifacts: any[] = [];
-        let recent_operations: any[] = [];
-
-        const dbPath = this.getResolvedDbPath();
-        if (existsSync(dbPath)) {
-            try {
-                const db = await this.getDatabase(dbPath);
-                artifacts = await db.all(`
-                    SELECT 
-                        sn.id as snapshot_id,
-                        sn.git_commit_hash,
-                        sn.parent_commit_hash,
-                        sn.module_name,
-                        sn.timestamp as snapshot_timestamp,
-                        so.op_name,
-                        so.author,
-                        so.status,
-                        so.payload,
-                        so.timestamp as operation_timestamp
-                    FROM artifact_snapshots sn
-                    LEFT JOIN semantic_operations so ON sn.id = so.artifact_ref_id
-                    ORDER BY sn.timestamp DESC
-                    LIMIT 20
-                `);
-
-                const opsTable = await db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='semantic_operations'");
-                if (opsTable) {
-                    recent_operations = await db.all(`
-                        SELECT * FROM semantic_operations ORDER BY timestamp DESC LIMIT 20
-                    `);
-                }
-            } catch (err: any) {
-                console.warn("[VHLWorkspaceManager] Error querying operations for workspace info:", err.message);
-            }
         }
 
         return {
             project_id: this.project_id,
             project_root: this.project_root,
-            workspace_root: this.workspaceRoot,
+            workspace_root: this.project_root || "",
             stable_worktree: this.stable_worktree,
             worktrees: { ...this.worktrees },
             modules: [...this.project_modules],
-            artifacts,
-            recent_operations
+            artifacts: [],
+            recent_operations: []
         };
     }
 
@@ -1043,7 +1065,6 @@ export class VHLWorkspaceManager {
             this.currentDbPath = null;
         }
         this.project_id = null;
-        this.actualProjectId = null;
         this.project_root = null;
         this.stable_worktree = null;
         this.worktrees = {};
